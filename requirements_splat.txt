@@ -1,0 +1,12 @@
+# Python environment of the splatting steps (splat/: registration, eyes and nose, colour + fine-tune, export).
+# Tested with Python 3.12 and CUDA 12.8 (versions in brackets).
+torch>=2.4            # with CUDA (2.11.0+cu128)
+torchvision           # (0.26.0)
+cupy-cuda12x>=13      # the rasterizer's CUDA kernels are compiled at run time (14.2.0)
+numpy                 # (2.5.4)
+scipy                 # (1.17.1)
+opencv-python         # (4.10.0)
+pillow                # (11.0.0)
+transformers>=4.40    # Grounding DINO in splat/fusion/bare.py (5.3.0)
+lpips                 # LPIPS-VGG of the held-out scores
+aiohttp               # splat/fusion/showcase.py only

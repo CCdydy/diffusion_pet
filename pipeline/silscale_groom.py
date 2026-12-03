@@ -5,6 +5,10 @@
 臀部、腿前缘这类要毛往外蓬的地方够不着，腹下垂毛反而伸出去（熊猫留出视角覆盖 0.977→0.989 但多出 0.989→0.975、IoU 不涨）。
 没有轮廓样本的块（背顶、腹下等从不在轮廓上的）不当作比值 1，而是从有样本的邻块扩散填值（--fill 1，10-30：当 1 时平滑把整体拉低，3 轮只到照片毛厚的 60%）。
 用法: python silscale_groom.py --groom g.npz --data_dir <case>/fit_views --mesh furless.obj --surfpack sp.npz --iters 3 --out g_sil.npz
+M1（11-08，论文 B1 配置用的版本）：细末端（尾、尾根、耳）的轮廓毛长封顶——
+  --cap_regions tail,tail_base,ears --cap_total 1.3（累计倍数 ≤ 1.3；≤ 1 即只缩不长）；倍数场多平滑（--smooth_iters 8）、每轮截断收紧（--clip 0.8,1.25）；
+  --constrain_first 1：每轮先把跳过 / 只缩 / 封顶的约束施加到比值上再平滑、平滑后再施加一次（受约束块的值参与平滑，邻块向它过渡，减少部位交界处的倍数跳变）；
+  --root_k / --root_sigma：倍数插值到毛根的近邻块数与高斯宽度（× 最近块距中位；原脚本 4 / 2）。不加这些参数时与原版做法完全相同。
 """
 import argparse
 import json
@@ -47,12 +51,20 @@ ap.add_argument("--view_stat", default="pool", choices=["pool", "median"],
                 help="逐块毛厚：pool = 所有视角样本合起来取 pct 分位（原做法）；median = 每个视角各取 pct 分位，再对视角取中位（不怕个别视角偏离网格，如生成帧）")
 ap.add_argument("--view_min", type=int, default=20, help="--view_stat median：某视角里该块样本少于这个数就不算这个视角")
 ap.add_argument("--threads", type=int, default=8, help="按视角并行的线程数（numpy/OpenCV 释放 GIL；结果按视角顺序合并，与串行相同）")
+ap.add_argument("--keep_best", type=int, default=0, help="1（11-06）：输出输入视角 IoU 最高的那一轮（含第 0 轮 = 不缩放）——按毛厚比迭代不保证轮廓变好，比格、猫在弯毛后会越迭代越差")
+ap.add_argument("--cap_regions", default="", help="M1：逗号分隔的部位（如 tail,tail_base,ears），累计缩放不超过 --cap_total")
+ap.add_argument("--cap_total", type=float, default=1.3, help="M1：--cap_regions 的累计缩放上限（≤ 1 = 只缩不长）")
+ap.add_argument("--constrain_first", type=int, default=0, help="M1：1 = 约束先施加再平滑、平滑后再施加一次")
+ap.add_argument("--total_smooth", type=int, default=0,
+                help="M1：>0 = 每轮更新后对累计倍数场（log）再平滑这么多遍，再施加约束（逐轮只平滑比值时，多轮累积仍会在相邻块间形成 1.5 倍以上的跳变）")
+ap.add_argument("--root_k", type=int, default=4, help="M1：倍数插值到毛根的近邻块数（原脚本 4）")
+ap.add_argument("--root_sigma", type=float, default=2.0, help="M1：插值高斯宽度 = 这个数 × 最近块距中位（原脚本 2）")
 ap.add_argument("--out", default="")
 a = ap.parse_args()
 
 
 def fill_mesh(px, py, F, H, W):
-    """同 calibrate_patch_length.fill_mesh（逐三角形 fillConvexPoly 的并集），三角形像素坐标先整体算好：63 个 H3 视角 45 s → 约 5 s"""
+    """同 calibrate_patch_length.fill_mesh（逐三角形 fillConvexPoly 的并集），三角形像素坐标先整体算好：63 个视角 45 s → 约 5 s"""
     m = np.zeros((H, W), np.uint8); T = np.stack([px[F], py[F]], -1).round().astype(np.int32)
     for t in T:
         cv2.fillConvexPoly(m, t, 1)
@@ -125,7 +137,7 @@ def measure(S):
 L0 = np.linalg.norm(np.diff(S, axis=1), axis=2).sum(1)
 VN = np.asarray(mesh.vertex_normals, np.float64); nr = VN[cKDTree(V).query(S[:, 0].astype(np.float64))[1]].astype(np.float32)   # 毛根法向
 _, nb = cKDTree(centers).query(centers, k=a.smooth_k + 1)
-rt = cKDTree(centers); dd, ii = rt.query(S[:, 0].astype(np.float64), k=4); wr = np.exp(-(dd / max(np.median(dd[:, 0]) * 2, 1e-6)) ** 2) + 1e-12; wr /= wr.sum(1, keepdims=True)
+rt = cKDTree(centers); dd, ii = rt.query(S[:, 0].astype(np.float64), k=a.root_k); wr = np.exp(-(dd / max(np.median(dd[:, 0]) * a.root_sigma, 1e-6)) ** 2) + 1e-12; wr /= wr.sum(1, keepdims=True)
 total = np.ones(Pn); rep = []
 skip = None
 if a.skip_regions:
@@ -135,8 +147,30 @@ shrink = None
 if a.shrink_only_regions:
     reg = np.load(a.patch_region, allow_pickle=True)["patch_region"].astype(str); assert len(reg) == Pn, (len(reg), Pn)
     shrink = np.isin(reg, a.shrink_only_regions.split(",")); print(f"只许缩短的块 {shrink.sum()}（{a.shrink_only_regions}）", flush=True)
+cap = None
+if a.cap_regions:
+    reg = np.load(a.patch_region, allow_pickle=True)["patch_region"].astype(str); assert len(reg) == Pn, (len(reg), Pn)
+    cap = np.isin(reg, a.cap_regions.split(",")); print(f"累计缩放封顶 {a.cap_total} 的块 {cap.sum()}（{a.cap_regions}）", flush=True)
+
+
+def constrain(r):
+    """跳过 / 只缩 / 封顶：作用在本轮比值 r 上（累计 total 在外层）"""
+    if a.max_total > 0:
+        r = np.clip(total * r, 1 / a.max_total, a.max_total) / total
+    if skip is not None:
+        r[skip] = 1.0
+    if shrink is not None:
+        r[shrink] = np.minimum(r[shrink], 1.0 / total[shrink])
+    if cap is not None:
+        r[cap] = np.minimum(r[cap], a.cap_total / total[cap])
+    return r
+
+
+best = (-1.0, None, None, -1)
 for it in range(a.iters + 1):
     tg, ng, iou = measure(S)
+    if a.keep_best and iou > best[0]:
+        best = (iou, S.copy(), total.copy(), it)
     seen = np.isfinite(tp) & np.isfinite(tg)
     ratio = np.where(seen, (np.nan_to_num(tp) + 1e-3) / (np.nan_to_num(tg) + 1e-3), 1.0)
     rep.append(dict(iter=it, fit_iou=round(iou, 4), photo_mm_p50=round(float(np.nanmedian(tp)) * 1000, 2), groom_mm_p50=round(float(np.nanmedian(tg)) * 1000, 2),
@@ -163,15 +197,17 @@ for it in range(a.iters + 1):
                 break
             lr[new] = (lr[nb[new, 1:]] * kn[new]).sum(1) / cnt[new]; known |= new
     r = np.exp(lr)
+    if a.constrain_first:                                                             # M1：受约束块的值先定下来，参与平滑
+        r = constrain(np.clip(r, lo, hi))
     for _ in range(a.smooth_iters):
         r = np.exp(0.5 * np.log(r) + 0.5 * np.log(r[nb[:, 1:]]).mean(1))
     r = np.clip(r, lo, hi)
-    if a.max_total > 0:                                                               # 累计缩放上下限
-        r = np.clip(total * r, 1 / a.max_total, a.max_total) / total
-    if skip is not None:
-        r[skip] = 1.0
-    if shrink is not None:                                                            # 累计缩放 ≤ 1：可以缩短，不能比扩散毛长更长
-        r[shrink] = np.minimum(r[shrink], 1.0 / total[shrink])
+    r = constrain(r)                                                                  # 累计上下限、跳过、只缩（≤ 1）、封顶（≤ cap_total）
+    if a.total_smooth > 0:                                                            # M1：累计倍数场本身平滑，再按约束截回，换算成本轮比值
+        lt = np.log(total * r)
+        for _ in range(a.total_smooth):
+            lt = 0.5 * lt + 0.5 * lt[nb[:, 1:]].mean(1)
+        r = constrain(np.clip(np.exp(lt) / total, lo, hi))
     total *= r
     rs = np.exp((np.log(r)[ii] * wr).sum(1)).astype(np.float32)                      # 每根毛的缩放
     if a.mode == "scale":
@@ -181,6 +217,9 @@ for it in range(a.iters + 1):
         Lc = np.linalg.norm(np.diff(S, axis=1), axis=2).sum(1); h = dn.max(1)
         rs = np.minimum(rs, np.maximum(a.max_lift * Lc / np.maximum(h, 1e-6), 1.0))     # 立起上限（已超过的不再抬）
         S = S + ((rs - 1)[:, None] * dn)[..., None] * nr[:, None, :]
+if a.keep_best and best[1] is not None:
+    S, total = best[1], best[2]; print(f"保留输入视角 IoU 最高的第 {best[3]} 轮（{best[0]:.4f}）", flush=True)
+    rep.append(dict(kept_iter=best[3], kept_fit_iou=round(best[0], 4)))
 L1 = np.linalg.norm(np.diff(S, axis=1), axis=2).sum(1)
 print(f"毛长中位 {np.median(L0) * 100:.2f} → {np.median(L1) * 100:.2f} cm；逐块累计缩放 p10/50/90 {np.round(np.percentile(total, [10, 50, 90]), 2).tolist()}")
 if a.out and a.iters > 0:

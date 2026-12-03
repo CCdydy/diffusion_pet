@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>毛发展示</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #1d1d1f; --mute: #6b6b70; --panel: rgba(255, 255, 255, .84); --line: rgba(0, 0, 0, .12); --accent: #c2410c; --page: #fff; --glow: #fff; }
+  body.dark { --ink: #f2f2f4; --mute: #b4b4bb; --page: #000; --glow: #000; }
+  body.mid { --ink: #111; --mute: #2c2c30; --page: #808080; --glow: #9a9a9a; }
+  html, body { margin: 0; height: 100%; background: var(--page); overflow: hidden;
+    font: 13px/1.45 system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+  #view { position: fixed; inset: 0; width: 100vw; height: 100vh; touch-action: none; cursor: grab; display: block; }
+  #view.pet { cursor: none; }
+  #view.orbit { cursor: grabbing; }
+  #brush { position: fixed; left: 0; top: 0; border: 1.5px solid rgba(255, 255, 255, .95); border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(0, 0, 0, .2); pointer-events: none; display: none;
+    transition: background .12s; }
+  #brush.down { background: rgba(255, 255, 255, .14); }
+  .card { position: fixed; top: 14px; padding: 12px 14px 10px; background: var(--panel); color: #1d1d1f;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 12px; }
+  .card h1 { font-size: 14px; margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  .card h1 button { all: unset; cursor: pointer; color: #6b6b70; padding: 0 4px; font-size: 16px; line-height: 1; }
+  .card h1 button:focus-visible { outline: 2px solid var(--accent); border-radius: 4px; }
+  #who { left: 14px; max-width: min(520px, calc(100vw - 290px)); }
+  #who p { margin: 8px 0 0; color: #6b6b70; font-variant-numeric: tabular-nums; }
+  #panel { right: 14px; width: 232px; }
+  #panel.closed .body { display: none; }
+  #panel.closed { width: auto; padding-bottom: 4px; }
+  .seg { display: flex; flex-wrap: wrap; gap: 4px; }
+  .seg button { font: inherit; padding: 4px 11px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #1d1d1f; cursor: pointer; }
+  .seg button:hover { border-color: var(--accent); }
+  .seg button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .seg button:focus-visible, .foot button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .group { margin: 0 0 10px; }
+  .group > span { display: block; color: #6b6b70; margin-bottom: 4px; }
+  .group select { font: inherit; width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+  .row { display: grid; grid-template-columns: 64px 1fr 34px; align-items: center; gap: 6px; margin: 5px 0; }
+  .row output { color: #6b6b70; text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); }
+  .check { display: flex; align-items: center; gap: 6px; margin: 8px 0 4px; }
+  .foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  .foot button, .foot select { font: inherit; padding: 4px 9px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #1d1d1f; cursor: pointer; }
+  .foot button:hover { border-color: var(--accent); color: var(--accent); }
+  #hud { position: fixed; left: 14px; bottom: 12px; right: 14px; color: var(--mute); pointer-events: none; text-shadow: 0 0 4px var(--glow), 0 0 4px var(--glow); }
+  #hud b { color: var(--ink); font-weight: 600; }
+  #stat { font-variant-numeric: tabular-nums; }
+  .veil { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; font-size: 15px; color: #1d1d1f; }
+  #lost { background: rgba(255, 255, 255, .8); }
+  #wait span { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; }
+  @media (max-width: 640px) { #who { max-width: calc(100vw - 28px); } #panel { top: auto; bottom: 64px; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="brush"></div>
+
+<div id="who" class="card">
+  <h1><span>摸一摸:网格 + 毛发的输出结果</span></h1>
+  <div class="seg" id="animals" role="group" aria-label="动物"></div>
+  <p id="info">正在读取可用的结果…</p>
+</div>
+
+<div id="panel" class="card">
+  <h1><span>调节</span><button id="fold" title="收起 / 展开" aria-label="收起或展开调节面板">–</button></h1>
+  <div class="body">
+    <div class="group"><span>看什么</span>
+      <div class="seg" id="looks" role="group" aria-label="看什么">
+        <button data-look="color" aria-pressed="true">上色的毛</button><button data-look="grey" aria-pressed="false">未上色</button><button data-look="body" aria-pressed="false">身体网格</button>
+      </div>
+    </div>
+    <div class="group" id="fitgroup" hidden><span><label for="fit">版本</label></span><select id="fit"></select></div>
+    <div class="row"><label for="radius">手的大小</label><input id="radius" type="range" min="0.02" max="0.15" step="0.005" value="0.06"><output></output></div>
+    <div class="row"><label for="freq">回弹速度</label><input id="freq" type="range" min="0.5" max="5" step="0.1" value="2"><output></output></div>
+    <div class="row"><label for="memory">梳痕保留</label><input id="memory" type="range" min="0" max="0.8" step="0.05" value="0.35"><output></output></div>
+    <div class="row"><label for="sheen">光泽变化</label><input id="sheen" type="range" min="0" max="0.8" step="0.05" value="0.35"><output></output></div>
+    <div class="row"><label for="wind">微风</label><input id="wind" type="range" min="0" max="1" step="0.05" value="0"><output></output></div>
+    <label class="check"><input id="hover" type="checkbox"> 不按键、鼠标划过也算抚摸</label>
+    <div class="foot">
+      <button id="reset" title="快捷键 R">毛复位</button>
+      <button id="home" title="快捷键 H">视角复位</button>
+      <select id="bg" title="背景" aria-label="背景"><option value="white" selected>白底</option><option value="grey">灰底</option><option value="black">黑底</option></select>
+      <select id="res" title="画面像素" aria-label="画面像素">
+        <option value="0" selected>窗口像素(最清晰)</option><option value="1920">1920 宽</option><option value="1280">1280 宽</option><option value="960">960 宽</option>
+      </select>
+    </div>
+  </div>
+</div>
+
+<div id="hud">
+  <div><b>按住左键</b>在身上拖动:抚摸 · <b>右键拖动</b>或在空白处拖动:转视角 · <b>滚轮</b>:缩放 · <b>双击</b>:以该处为中心</div>
+  <div id="stat">连接中…</div>
+</div>
+<div id="wait" class="veil"><span></span></div>
+<div id="lost" class="veil">与本机渲染进程的连接断开了,正在重连…<br>(确认 repro/fusion/showcase.py 还在运行)</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('view'), ctx = cv.getContext('2d'), brush = $('brush'), stat = $('stat'), lost = $('lost'), wait = $('wait');
+const ids = ['radius', 'freq', 'memory', 'sheen', 'wind'];
+const el = Object.fromEntries(ids.concat(['hover', 'res', 'bg', 'reset', 'home', 'fold', 'panel', 'fit', 'fitgroup', 'animals', 'looks', 'info']).map(k => [k, $(k)]));
+
+let W = 1280, H = 720;
+let list = [], animal = null, fit = null, look = 'color';
+const cam = { yaw: 0, pitch: null, dist: 1.15, target: null };    // pitch null: not known yet, the renderer opens on its own view
+let pitch0 = 0.2, dist0 = 1.15;
+let focusAt = null, glide = null;      // double click -> new orbit centre, eased in
+let samples = [];                      // pointer samples since the last request: [x, y, down]
+let mode = null;                       // null | 'pet' | 'orbit' | 'pending' (touch: decided by the first reply)
+let hit = false, brushPx = 0, inside = false, px = 0, py = 0, cx = 0, cy = 0;
+let ws = null, waiting = false, wantReset = false, frames = 0, lastMs = 0, lastStat = performance.now(), frameOk = false;
+
+function params() {
+  const p = { hover: el.hover.checked };
+  for (const k of ids) p[k] = +el[k].value;
+  return p;
+}
+for (const k of ids) {
+  const out = el[k].parentElement.querySelector('output');
+  const show = () => { out.textContent = (+el[k].value).toFixed(2); };
+  el[k].addEventListener('input', show); show();
+}
+el.fold.onclick = () => { el.panel.classList.toggle('closed'); el.fold.textContent = el.panel.classList.contains('closed') ? '+' : '–'; };
+if (innerWidth < 640) el.fold.onclick();            // on a narrow window the sliders start folded away, off the animal
+el.reset.onclick = () => { wantReset = true; };
+el.home.onclick = home;
+el.res.onchange = resize;
+el.bg.onchange = () => { document.body.className = { white: '', grey: 'mid', black: 'dark' }[el.bg.value]; };
+el.fit.onchange = () => { fit = el.fit.value; samples = []; };
+for (const b of el.looks.children) b.onclick = () => {
+  look = b.dataset.look;
+  for (const o of el.looks.children) o.setAttribute('aria-pressed', o === b);
+};
+
+function home() { cam.yaw = 0; cam.pitch = pitch0; cam.dist = dist0; cam.target = null; glide = null; }
+function choose(id) {
+  const a = list.find(x => x.id === id);
+  if (!a || id === animal) return;
+  animal = id;
+  for (const b of el.animals.children) b.setAttribute('aria-pressed', b.dataset.id === id);
+  el.fit.innerHTML = '';
+  for (const f of a.fits) el.fit.add(new Option(f.name, f.id));
+  fit = a.fits[0].id;
+  el.fitgroup.hidden = a.fits.length < 2;
+  cam.yaw = 0; cam.pitch = null; cam.dist = dist0; cam.target = null; glide = null; samples = []; hit = false;
+  look_();
+}
+
+function resize() {
+  // The picture has the window's shape. By default it also has the window's own pixels (anything smaller is stretched
+  // by the browser and looks soft), within the renderer's limits of 2560 x 1600.
+  const aspect = innerWidth / innerHeight, own = innerWidth * (devicePixelRatio || 1);
+  W = Math.min(+el.res.value || own, 2560);
+  H = W / aspect;
+  if (H > 1600) { H = 1600; W = H * aspect; }
+  W = Math.max(320, Math.round(W / 2) * 2); H = Math.max(180, Math.round(H / 2) * 2);
+  if (cv.width !== W || cv.height !== H) {
+    // keep the last picture stretched over the new size until the next frame arrives
+    const old = document.createElement('canvas'); old.width = cv.width; old.height = cv.height;
+    if (cv.width && cv.height) old.getContext('2d').drawImage(cv, 0, 0);
+    cv.width = W; cv.height = H;
+    if (old.width && old.height) ctx.drawImage(old, 0, 0, W, H);
+  }
+}
+addEventListener('resize', resize); resize();
+
+function toCanvas(e) {            // continuous pixel coordinates of the rendered picture
+  const r = cv.getBoundingClientRect();
+  return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
+}
+function petting() { return mode === 'pet' || mode === 'pending'; }
+function push(e) {
+  const many = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const c of (many.length ? many : [e])) { const [x, y] = toCanvas(c); samples.push([x, y, petting() ? 1 : 0]); }
+  [px, py] = toCanvas(e); cx = e.clientX; cy = e.clientY;
+  if (samples.length > 64) samples = samples.slice(-64);
+}
+function look_() {
+  cv.classList.toggle('pet', hit && mode !== 'orbit');
+  cv.classList.toggle('orbit', mode === 'orbit');
+  const show = inside && hit && mode !== 'orbit' && brushPx > 0;
+  brush.style.display = show ? 'block' : 'none';
+  if (show) {
+    const r = brushPx * cv.getBoundingClientRect().width / W;
+    brush.style.width = brush.style.height = (2 * r) + 'px';
+    brush.style.transform = `translate(${cx - r}px, ${cy - r}px)`;
+    brush.classList.toggle('down', petting());
+  }
+}
+
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId); inside = true;
+  if (e.button === 2 || e.shiftKey) mode = 'orbit';
+  else if (e.pointerType === 'mouse') mode = hit ? 'pet' : 'orbit';
+  else mode = 'pending';
+  push(e); look_();
+});
+cv.addEventListener('pointermove', e => {
+  inside = true;
+  if (mode === 'orbit' && cam.pitch !== null) {
+    cam.yaw -= e.movementX * 0.006;
+    cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + e.movementY * 0.006));
+  }
+  push(e); look_();
+});
+function release(e) { mode = null; push(e); look_(); }
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', release);
+cv.addEventListener('pointerleave', () => { if (!mode) { inside = false; look_(); } });
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  cam.dist = Math.max(0.04, Math.min(3, cam.dist * Math.exp(e.deltaY * 0.0012)));
+}, { passive: false });
+cv.addEventListener('dblclick', e => { focusAt = toCanvas(e); });
+addEventListener('keydown', e => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (e.key === 'r' || e.key === 'R') wantReset = true;
+  if (e.key === 'h' || e.key === 'H') home();
+});
+
+function request() {
+  if (!ws || ws.readyState !== 1 || waiting || !animal) return;
+  if (!samples.length && inside) samples.push([px, py, petting() ? 1 : 0]);     // a resting hand still touches
+  waiting = true;
+  if (glide) {
+    const u = Math.min(1, (performance.now() - glide.t0) / 350), k = u * u * (3 - 2 * u);
+    cam.target = glide.from.map((v, i) => v + k * (glide.to[i] - v));
+    if (u >= 1) glide = null;
+  }
+  ws.send(JSON.stringify({ animal, fit, look, bg: el.bg.value, w: W, h: H,
+                           cam: cam.pitch === null ? null : [cam.yaw, cam.pitch, cam.dist], target: cam.target, focus: focusAt,
+                           ptr: samples, held: petting(), p: params(), reset: wantReset }));
+  samples = []; wantReset = false; focusAt = null;
+}
+function next() { waiting = false; requestAnimationFrame(request); }
+
+const wan = n => n >= 1e4 ? (n / 1e4).toFixed(n >= 1e6 ? 0 : 1) + ' 万' : String(n);
+function describe(i) {
+  el.info.textContent = `${wan(i.strands)}根毛,每根 ${i.levels} 段 · 身体网格 ${wan(i.verts)}顶点、${wan(i.faces)}面 · 皮肤 ${wan(i.skin)}个点 · ${i.folder}`;
+}
+
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.binaryType = 'blob';
+  ws.onopen = () => { lost.style.display = 'none'; waiting = false; request(); };
+  ws.onclose = () => { lost.style.display = 'flex'; wait.style.display = 'none'; ws = null; setTimeout(connect, 1000); };
+  ws.onmessage = async ev => {
+    if (typeof ev.data === 'string') {
+      const m = JSON.parse(ev.data);
+      if (m.loading) {                                   // the fit is being read from disk; the reply to our request follows
+        wait.firstElementChild.textContent = `正在载入${m.loading}的毛(几秒)…`;
+        wait.style.display = 'flex';
+        return;
+      }
+      wait.style.display = 'none';
+      if (m.error) { console.warn(m.error); stat.textContent = '出错:' + m.error; }
+      const mine = m.animal === animal && m.fit === fit;
+      frameOk = mine;
+      if (mine) {
+        hit = !!m.hit; brushPx = m.brush || 0;
+        if (mode === 'pending') mode = hit ? 'pet' : 'orbit';
+        if (m.ms) lastMs = m.ms;
+        if (m.info) { describe(m.info); pitch0 = m.info.pitch0; dist0 = m.info.dist0; }
+        if (cam.pitch === null && m.info) { cam.pitch = pitch0; cam.dist = dist0; }
+        if (m.focus) glide = { from: cam.target || m.centre, to: m.focus, t0: performance.now() };
+        look_();
+      }
+      if (!m.frame) { if (m.error) setTimeout(next, 1500); else next(); }     // after an error, wait before asking again
+      return;
+    }
+    try {
+      const bmp = await createImageBitmap(ev.data);
+      if (frameOk && bmp.width === cv.width && bmp.height === cv.height) ctx.drawImage(bmp, 0, 0);
+      bmp.close(); frames++;
+    } finally { next(); }
+  };
+}
+
+fetch('/api/list').then(r => r.json()).then(d => {
+  list = d.animals;
+  for (const a of list) {
+    const b = document.createElement('button');
+    b.textContent = a.name; b.dataset.id = a.id; b.setAttribute('aria-pressed', 'false');
+    b.onclick = () => choose(a.id);
+    el.animals.appendChild(b);
+  }
+  const want = new URLSearchParams(location.search).get('animal');
+  choose(list.some(a => a.id === want) ? want : list[0].id);
+  connect();
+}).catch(e => { el.info.textContent = '读取失败:' + e; });
+
+setInterval(() => {
+  const now = performance.now(), fps = frames * 1000 / (now - lastStat);
+  frames = 0; lastStat = now;
+  if (ws && ws.readyState === 1 && wait.style.display !== 'flex')
+    stat.textContent = fps < 0.5 ? `静止(不渲染) · ${W}×${H}` : `${fps.toFixed(0)} 帧/秒 · 单帧 ${lastMs.toFixed(0)} 毫秒 · ${W}×${H}`;
+}, 1000);
+</script>
+</body>
+</html>

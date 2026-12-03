@@ -1,7 +1,10 @@
 __pycache__/
 *.pyc
 runs/
+weights/
 asset_prior/data/
 asset_prior/assets/
 *.pt
 *.npz
+# small shipped labels and transforms of the NeuralFur cases
+!data/neuralfur/*.npz
