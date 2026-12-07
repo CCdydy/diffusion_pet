@@ -29,13 +29,16 @@ From a furless body mesh and 12 calibrated views of an animal, PatchLocks grows 
 ## Quick start
 
 ```bash
-git clone https://github.com/CCdydy/PatchLocks.git && cd PatchLocks         # the base code
+# the PatchLocks base code, with this repository on top
+git clone https://github.com/CCdydy/PatchLocks.git && cd PatchLocks
 git clone https://github.com/CCdydy/diffusion_pet.git ../diffusion_pet
-rsync -a --exclude .git ../diffusion_pet/ ./                                # this repository on top
+rsync -a --exclude .git ../diffusion_pet/ ./
+# environments and the prior (115 MB)
 export PY=<PatchLocks python> SPLAT_PY=<splatting python> && source env.sh
-hf download zengzzy/diffusion_pet --include "v18/*" --local-dir weights     # the prior, 115 MB
-bash pipeline/prepare/run.sh <NeuralFur release dir> cases                  # the five benchmark animals
-bash pipeline/run.sh cases/cat runs/cat                                     # all GPUs; add 0 or 0,1 to choose
+hf download zengzzy/diffusion_pet --include "v18/*" --local-dir weights
+# the five benchmark animals, then one run (all GPUs; add 0 or 0,1 to choose)
+bash pipeline/prepare/run.sh <NeuralFur release dir> cases
+bash pipeline/run.sh cases/cat runs/cat
 ```
 
 - `PY` is the PatchLocks environment (see its README). `SPLAT_PY` needs PyTorch with CUDA, CuPy and transformers
@@ -53,9 +56,9 @@ All details are in [docs/DETAILS.md](docs/DETAILS.md).
 
 | Step | | Cat, one RTX 5080 |
 |---|---|---|
-| Registration † | A first PatchLocks pass gives the coat height. The mesh is then moved inside the image outlines, less that height. | 8.5 min |
+| Registration&nbsp;† | A first PatchLocks pass gives the coat height. The mesh is then moved inside the image outlines, less that height. | 8.5 min |
 | **PatchLocks** | Fur flow from the images, surface patches, the patch diffusion prior, strand transfer, silhouette fit. | 8.2 min |
-| Color fit † | Differentiable strand splatting colors the strands and fine-tunes them on the 12 fit views. It changes the strands themselves, so its output is again a groom. | 8.1 min |
+| Color&nbsp;fit&nbsp;† | Differentiable strand splatting colors the strands and fine-tunes them on the 12 fit views. It changes the strands themselves, so its output is again a groom. | 8.1 min |
 | Export | The colored groom and the body mesh it is rooted on. | 0.2 min |
 
 † Added in this repository, not part of the paper. On the benchmark the meshes are offset from the images (the cat by 2.7% of
@@ -91,16 +94,21 @@ In Blender 4.x, run from the PatchLocks root (`blender --python load_fur.py`), t
 ```python
 import bpy, numpy as np
 g = np.load("runs/cat/fit/export/groom_splat.npz")
-S, r = g["strands"][::4], g["radius"][::4]       # every 4th of the 1.2M strands keeps the viewport light
+S, r = g["strands"][::4], g["radius"][::4]  # every 4th strand: a light viewport
 fur = bpy.data.hair_curves.new("fur")
 fur.add_curves([S.shape[1]] * len(S))
 fur.set_types(type="POLY")
 fur.attributes["position"].data.foreach_set("vector", S.ravel())
-fur.attributes.new("radius", "FLOAT", "POINT").data.foreach_set("value", np.repeat(r, S.shape[1]))
+rad = fur.attributes.new("radius", "FLOAT", "POINT")
+rad.data.foreach_set("value", np.repeat(r, S.shape[1]))
 bpy.context.scene.collection.objects.link(bpy.data.objects.new("fur", fur))
 ```
 
-To turn a result in the browser: `python splat/fusion/showcase.py --show "cat:Cat:fit:PatchLocks + splatting:runs/cat/fit"`.
+To turn a result in the browser:
+
+```bash
+python splat/fusion/showcase.py --show "cat:Cat:fit:PatchLocks + splatting:runs/cat/fit"
+```
 
 ## Train the prior
 
