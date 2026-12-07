@@ -2,6 +2,11 @@
 
 **Strand-level 3D animal fur from calibrated photos: the PatchLocks fur diffusion prior, refined with 3D Gaussian strand splatting.**
 
+Code, trained prior and data generator of **PatchLocks: Strand-Based Animal Fur Reconstruction with a Geometry-Conditioned
+Patch Diffusion Prior** (Ziyue Zeng, Weijing Xie, Yiyan Wang, Hiroshi Watanabe). **Project page:**
+https://ccdydy.github.io/diffusion_pet/ (the paper's figures, this pipeline step by step, a video). The registration and the
+strand-splatting color fit below are additions of this repository and not part of the paper.
+
 ```bash
 bash pipeline/run.sh <case dir> runs/<animal>        # a furless body mesh + 12 calibrated photos -> fur
 ```
@@ -138,6 +143,7 @@ The repository is an overlay on a PatchLocks checkout. Paths are relative to the
 | `splat/spaghetti/` | Differentiable strand-segment splatting: projection (PyTorch), CUDA rasterizer forward and backward (CuPy), metrics |
 | `splat/fusion/` | Registration, eyes and nose, the color and fine-tune fit, export, and a web page that shows the results |
 | `splat/launch.py`, `splat/dist.py` | Several GPUs as one: one process per GPU, views split between them, gradients averaged |
+| `showcase/` | The project page and the demo video, built from finished runs (see `showcase/README.md`) |
 | `diag/v17/` | The v18 model: UNet18, feature caches, training, ground-truth evaluation, deployment inference |
 | `groom/` | Strand transfer from the v18 samples (`texel_groom_v18.py`), flow from a groom, two-layer growth |
 | `asset_prior/` | The synthetic data generator: SMAL bodies, grooms, renders, patch samples |

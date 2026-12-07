@@ -1,0 +1,904 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PatchLocks: Strand-Based Animal Fur Reconstruction with a Geometry-Conditioned Patch Diffusion Prior</title>
+<meta name="description" content="PatchLocks reconstructs strand-level animal fur from calibrated views and a furless mesh with a geometry-conditioned patch diffusion prior: 1.2M strands in 6.6–10.5 min on one GPU, without per-animal training.">
+<meta property="og:title" content="PatchLocks: Strand-Based Animal Fur Reconstruction with a Geometry-Conditioned Patch Diffusion Prior">
+<meta property="og:description" content="A patch diffusion prior for animal fur, conditioned on multi-view image features and the local skin geometry. Code, trained prior and data generator released.">
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #0b0d10; --bg2: #101318; --card: #14181e; --card2: #191e26; --line: rgba(255, 255, 255, .08); --line2: rgba(255, 255, 255, .14);
+  --ink: #eeece6; --mute: #a4aab4; --dim: #6c7380; --acc: #eca046; --acc2: #f6c987; --red: #eb5546; --green: #5fc86e; --blue: #9cc4ff;
+  --r: 16px; --maxw: 1240px;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; background: var(--bg); }
+body { margin: 0; color: var(--ink); background: var(--bg); font: 16px/1.7 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--acc2); text-decoration: none; }
+a:hover { text-decoration: underline; }
+img { display: block; max-width: 100%; }
+code { font-family: var(--mono); font-size: .88em; background: rgba(255, 255, 255, .06); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; color: var(--acc2); }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+sup { font-size: .68em; line-height: 0; }
+/* two languages in one page: the html lang attribute picks one */
+html[lang="en"] .zh, html:not([lang="en"]) .en { display: none !important; }
+
+/* ---------- top bar ---------- */
+.bar { position: fixed; inset: 0 0 auto 0; z-index: 40; display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  padding: 12px clamp(16px, 4vw, 40px); background: linear-gradient(rgba(11, 13, 16, .86), rgba(11, 13, 16, 0)); pointer-events: none; }
+.bar > * { pointer-events: auto; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .02em; color: var(--ink); }
+.brand:hover { text-decoration: none; }
+.brand i { width: 9px; height: 9px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 14px var(--acc); }
+.bar .right { display: flex; align-items: center; gap: 10px; }
+.bar nav, .lang { display: flex; gap: 2px; background: rgba(20, 24, 30, .62); border: 1px solid var(--line); border-radius: 999px; padding: 4px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.bar nav a { color: var(--mute); padding: 4px 12px; border-radius: 999px; font-size: 14px; white-space: nowrap; }
+.bar nav a:hover, .bar nav a.on { color: var(--ink); background: rgba(255, 255, 255, .08); text-decoration: none; }
+.lang button { border: 0; background: none; color: var(--mute); padding: 4px 11px; border-radius: 999px; font-size: 13px; cursor: pointer; }
+.lang button[aria-pressed=true] { background: var(--acc); color: #1b1307; font-weight: 600; }
+
+/* ---------- hero: title, links and the live viewer ---------- */
+.hero { position: relative; height: 100vh; min-height: 660px; overflow: hidden; background: var(--bg); }
+.stage { position: absolute; inset: 0; }
+#view, #loop { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#view { touch-action: pan-y; cursor: grab; }
+#view.pet { cursor: none; }
+#view.orbit { cursor: grabbing; }
+#loop { object-fit: cover; display: none; }
+.stage::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(120% 90% at 58% 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, .45) 100%), linear-gradient(rgba(11, 13, 16, 0) 72%, var(--bg)); }
+#brush { position: absolute; left: 0; top: 0; z-index: 5; border: 1.5px solid rgba(255, 255, 255, .95); border-radius: 50%; pointer-events: none; display: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 0 22px rgba(236, 160, 70, .25); transition: background .12s; }
+#brush.down { background: rgba(255, 255, 255, .12); }
+.copy { position: absolute; z-index: 6; left: clamp(20px, 5vw, 80px); top: clamp(80px, 13vh, 140px); width: min(560px, 38vw); pointer-events: none; }
+.copy h1 { font-size: clamp(46px, 5.2vw, 80px); line-height: 1.02; margin: 0 0 12px; font-weight: 800; letter-spacing: -.02em;
+  background: linear-gradient(90deg, var(--acc), var(--acc2)); -webkit-background-clip: text; background-clip: text; color: transparent; width: max-content; }
+.copy .title { font-size: clamp(19px, 1.65vw, 26px); line-height: 1.32; font-weight: 600; margin: 0 0 18px; color: var(--ink); }
+.copy .authors { margin: 0; font-size: 16px; color: var(--ink); }
+.copy .affil { margin: 2px 0 20px; font-size: 14px; color: var(--mute); }
+.links { display: flex; flex-wrap: wrap; gap: 8px; pointer-events: auto; }
+.btn { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border-radius: 999px; background: rgba(20, 24, 30, .72); border: 1px solid var(--line2);
+  color: var(--ink); font-size: 14px; font-weight: 500; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); white-space: nowrap; }
+.btn:hover { border-color: var(--acc); color: var(--acc2); text-decoration: none; }
+.btn svg { width: 16px; height: 16px; flex: none; }
+.btn.off { color: var(--dim); cursor: default; }
+.btn.off:hover { border-color: var(--line2); color: var(--dim); }
+.dock { position: absolute; z-index: 7; left: 0; right: 0; margin: 0 auto; bottom: 86px; width: max-content; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center;
+  padding: 10px 12px; max-width: calc(100% - 32px); background: rgba(20, 24, 30, .72); border: 1px solid var(--line2); border-radius: 18px;
+  backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2); box-shadow: 0 18px 50px rgba(0, 0, 0, .45); }
+.seg { display: flex; gap: 2px; background: rgba(0, 0, 0, .25); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
+.seg button { border: 0; background: none; padding: 6px 12px; border-radius: 9px; cursor: pointer; color: var(--mute); font-size: 14px; white-space: nowrap; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed=true] { background: var(--acc); color: #1b1307; font-weight: 600; }
+.sep { width: 1px; align-self: stretch; background: var(--line); }
+.slider { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--mute); }
+.slider input { width: 110px; accent-color: var(--acc); }
+.icon { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .04); border-radius: 10px; padding: 6px 11px; cursor: pointer; font-size: 14px; color: var(--ink); }
+.icon:hover { border-color: var(--acc); color: var(--acc2); }
+.hint { position: absolute; z-index: 7; left: 0; right: 0; bottom: 54px; text-align: center; color: var(--dim); font-size: 13px; pointer-events: none; }
+.hint b { color: var(--mute); font-weight: 500; }
+.status { position: absolute; z-index: 7; right: clamp(16px, 4vw, 40px); top: 70px; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; pointer-events: none; }
+.veil { position: absolute; z-index: 8; inset: 0; display: none; align-items: center; justify-content: center; pointer-events: none; }
+.veil span { background: rgba(20, 24, 30, .85); border: 1px solid var(--line2); border-radius: 12px; padding: 10px 18px; color: var(--ink); }
+.offline { position: absolute; z-index: 7; left: 0; right: 0; margin: 0 auto; bottom: 64px; width: max-content; display: none; max-width: min(780px, calc(100% - 32px));
+  background: rgba(20, 24, 30, .78); border: 1px solid var(--line2); border-radius: 16px; padding: 10px 16px; color: var(--mute); font-size: 13.5px; text-align: center;
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.offline b { color: var(--ink); }
+.hero.static .dock, .hero.static .hint, .hero.static .status { display: none; }
+.hero.static .offline { display: block; }
+.hero.static #loop { display: block; left: 34%; width: 66%; object-fit: contain;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14%, #000 90%, transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 14%, #000 90%, transparent 100%); }
+.hero.static #view { display: none; }
+
+/* ---------- sections ---------- */
+section.block { padding: 100px clamp(18px, 5vw, 48px); }
+section.alt { background: var(--bg2); }
+.wrap { max-width: var(--maxw); margin: 0 auto; }
+.eyebrow { color: var(--acc); font-size: 13px; letter-spacing: .2em; margin: 0 0 10px; text-transform: uppercase; }
+h2 { font-size: clamp(28px, 3vw, 40px); line-height: 1.2; margin: 0 0 14px; letter-spacing: -.005em; }
+h3 { line-height: 1.3; }
+.lead { color: var(--mute); max-width: 820px; margin: 0; }
+.lead + .lead { margin-top: 10px; }
+.note-box { margin-top: 18px; max-width: 900px; border: 1px solid rgba(120, 180, 255, .35); background: rgba(120, 180, 255, .06); border-radius: 14px; padding: 12px 16px; color: var(--mute); font-size: 14.5px; }
+.note-box b { color: var(--blue); font-weight: 600; }
+
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; max-width: var(--maxw); margin: 10px auto 0; padding: 0 clamp(18px, 5vw, 48px); position: relative; z-index: 3; }
+.stat { background: linear-gradient(180deg, var(--card2), var(--card)); border: 1px solid var(--line); border-radius: var(--r); padding: 18px 20px; }
+.stat b { display: block; font-size: clamp(26px, 2.5vw, 34px); font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; line-height: 1.25; }
+.stat b small { font-size: .5em; color: var(--mute); font-weight: 500; margin-left: 4px; }
+.stat > span { color: var(--mute); font-size: 14px; display: block; margin-top: 4px; line-height: 1.5; }
+
+/* abstract + figures */
+.abs { display: grid; grid-template-columns: 1.25fr 1fr; gap: clamp(24px, 4vw, 56px); align-items: start; margin-top: 26px; }
+.abs p { color: var(--mute); margin: 0; text-align: justify; hyphens: auto; }
+.abs p b { color: var(--ink); font-weight: 600; }
+.fig { background: #fff; border-radius: 14px; padding: clamp(8px, 1.2vw, 16px); box-shadow: 0 30px 80px rgba(0, 0, 0, .35); }
+.fig img { width: 100%; height: auto; border-radius: 4px; }
+.figcap { color: var(--dim); font-size: 13.5px; margin: 10px 2px 0; line-height: 1.6; }
+.figcap b { color: var(--mute); font-weight: 600; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 22px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 20px 22px; }
+.card h3 { margin: 0 0 8px; font-size: 18px; }
+.card h3 i { font-style: normal; color: var(--acc); margin-right: 6px; }
+.card p { margin: 0; color: var(--mute); font-size: 14.5px; line-height: 1.65; }
+.card.b h3 i { color: #f0b86a; } .card.c h3 i { color: var(--green); }
+
+/* paper results */
+.ftabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 28px 0 14px; }
+.ftabs button, .tabs button { border: 1px solid var(--line2); background: none; border-radius: 999px; padding: 4px 14px; cursor: pointer; color: var(--mute); font-size: 14px; }
+.ftabs button[aria-pressed=true], .tabs button[aria-pressed=true] { border-color: var(--acc); color: var(--acc2); background: rgba(236, 160, 70, .08); }
+.fpanel { display: none; }
+.fpanel.on { display: block; }
+.fpanel .fig.narrow { max-width: 620px; margin: 0 auto; }
+.tables { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; margin-top: 30px; }
+.tcard { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 18px 20px; overflow-x: auto; }
+.tcard h3 { margin: 0 0 4px; font-size: 17px; }
+.tcard .sub { color: var(--dim); font-size: 13px; margin: 0 0 10px; }
+table.paper { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14.5px; }
+table.paper th, table.paper td { padding: 7px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.paper th { color: var(--dim); font-weight: 500; font-size: 12.5px; }
+table.paper th:first-child, table.paper td:first-child { text-align: left; }
+table.paper td.best { color: var(--acc2); font-weight: 600; }
+table.paper tr.ours td { background: rgba(236, 160, 70, .05); }
+table.paper .up { color: var(--green); font-size: .8em; margin-left: 2px; } table.paper .down { color: var(--red); font-size: .8em; margin-left: 2px; }
+table.paper tr.sep td { border-top: 1px solid var(--line2); }
+
+/* code release: pipeline rail and steps */
+.rail { margin: 46px 0 20px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; position: relative; padding-top: 34px; }
+.rail .grp { position: absolute; top: 0; height: 24px; border: 1.5px solid var(--line2); border-bottom: 0; border-radius: 10px 10px 0 0; text-align: center; font-size: 12px; color: var(--mute); }
+.rail .grp span { position: relative; top: -11px; background: var(--bg); padding: 0 8px; letter-spacing: .06em; white-space: nowrap; }
+.rail .grp.pl { border-color: rgba(236, 160, 70, .55); } .rail .grp.pl span { color: var(--acc); }
+.rail .grp.gs { border-color: rgba(120, 180, 255, .45); } .rail .grp.gs span { color: var(--blue); }
+.rail a { display: block; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 12px 10px; color: var(--ink); min-height: 100px; transition: border-color .2s, transform .2s; }
+.rail a:hover { border-color: var(--acc); transform: translateY(-2px); text-decoration: none; }
+.rail a i { font-style: normal; color: var(--acc); font-weight: 700; font-size: 14px; }
+.rail a b { display: block; font-size: 15px; margin: 2px 0 6px; line-height: 1.35; }
+.rail a small { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rail a.add { border-style: dashed; border-color: rgba(120, 180, 255, .4); }
+.step { display: grid; grid-template-columns: minmax(280px, 5fr) 7fr; gap: clamp(24px, 4vw, 56px); align-items: center; padding: 64px 0; border-top: 1px solid var(--line); }
+.step.flip { grid-template-columns: 7fr minmax(280px, 5fr); }
+.step.flip .text { order: 2; }
+.step .num { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid var(--acc); color: var(--acc); font-weight: 700; margin-bottom: 14px; }
+.step h3 { font-size: clamp(22px, 2vw, 28px); margin: 0 0 6px; }
+.tag { display: inline-block; font-size: 12px; letter-spacing: .06em; color: var(--acc); border: 1px solid rgba(236, 160, 70, .45); border-radius: 999px; padding: 1px 10px; margin: 0 6px 12px 0; }
+.tag.gs { color: var(--blue); border-color: rgba(120, 180, 255, .45); }
+.tag.add { color: var(--blue); border-color: rgba(120, 180, 255, .45); border-style: dashed; }
+.step p { color: var(--mute); margin: 0 0 12px; }
+.facts { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 8px; }
+.facts li { display: flex; justify-content: space-between; gap: 16px; border-bottom: 1px dashed var(--line); padding-bottom: 6px; font-size: 14px; color: var(--mute); }
+.facts li b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.media { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, .35); }
+.media .cap { color: var(--dim); font-size: 13px; margin: 10px 4px 0; }
+.two { display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px; align-items: center; }
+.two img { border-radius: 12px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.stack { position: relative; aspect-ratio: 1160 / 800; }
+.stack img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .45s; }
+.stack img.on { opacity: 1; }
+
+/* before / after slider */
+.cmp { position: relative; aspect-ratio: var(--ar, 1.45); border-radius: 12px; overflow: hidden; cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none; background: var(--cmpbg, transparent); }
+.cmp img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.cmp .b { clip-path: inset(0 0 0 var(--x, 50%)); }
+.cmp .line { position: absolute; top: 0; bottom: 0; left: var(--x, 50%); width: 2px; margin-left: -1px; background: var(--acc); box-shadow: 0 0 12px rgba(236, 160, 70, .6); pointer-events: none; }
+.cmp .knob { position: absolute; top: 50%; left: var(--x, 50%); width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: var(--acc); color: #1b1307;
+  display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; box-shadow: 0 4px 16px rgba(0, 0, 0, .4); pointer-events: none; }
+.cmp .lab { position: absolute; top: 10px; font-size: 13px; padding: 3px 10px; border-radius: 999px; background: rgba(11, 13, 16, .72); color: var(--ink); pointer-events: none; border: 1px solid var(--line2); }
+.cmp .lab.l { left: 10px; } .cmp .lab.r { right: 10px; }
+.cmp .lab i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+
+.patches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+.patch { display: grid; gap: 6px; justify-items: center; }
+.patch img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; }
+.patch .s { background: #0d1014; border: 1px solid var(--line); }
+.patch em { font-style: normal; font-size: 12px; color: var(--dim); }
+.patch .arrow { color: var(--acc); font-weight: 700; line-height: 1; }
+.patchnote { text-align: center; color: var(--acc2); font-size: 13px; margin: 2px 0 8px; }
+
+/* colored results */
+.pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 30px 0 18px; }
+.pick button { border: 1px solid var(--line2); background: var(--card); color: var(--mute); border-radius: 12px; padding: 8px 18px; cursor: pointer; font-size: 15px; }
+.pick button small { display: block; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.pick button[aria-pressed=true] { border-color: var(--acc); color: var(--ink); background: linear-gradient(180deg, rgba(236, 160, 70, .14), rgba(236, 160, 70, .04)); }
+.pick button[aria-pressed=true] small { color: var(--acc2); }
+.result { display: grid; grid-template-columns: 8fr 3.4fr; gap: 16px; }
+.result .media { padding: 12px; }
+.side { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+.side h3 { margin: 0; font-size: 26px; }
+.metric { display: grid; grid-template-columns: 1fr auto; align-items: baseline; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.metric span { color: var(--mute); font-size: 14px; }
+.metric b { font-size: 24px; font-variant-numeric: tabular-nums; }
+.metric b small { font-size: 13px; color: var(--mute); font-weight: 400; margin-left: 3px; }
+.side .note { color: var(--dim); font-size: 13px; margin-top: auto; }
+table.all { width: 100%; border-collapse: collapse; margin-top: 34px; font-variant-numeric: tabular-nums; }
+table.all th, table.all td { padding: 12px 14px; text-align: right; border-bottom: 1px solid var(--line); }
+table.all th { color: var(--dim); font-weight: 500; font-size: 13px; }
+table.all th:first-child, table.all td:first-child { text-align: left; }
+table.all td .barv { display: inline-block; height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--acc), var(--acc2)); margin-right: 10px; vertical-align: middle; opacity: .8; }
+table.all tr:hover td { background: rgba(255, 255, 255, .02); }
+.scroll { overflow-x: auto; }
+
+/* video, bibtex, footer */
+.vid { margin-top: 30px; border-radius: 20px; overflow: hidden; border: 1px solid var(--line); background: #000; box-shadow: 0 30px 90px rgba(0, 0, 0, .5); }
+.vid video { display: block; width: 100%; height: auto; }
+.chapters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.chapters button { border: 1px solid var(--line2); background: none; color: var(--mute); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 13px; }
+.chapters button:hover { color: var(--ink); border-color: var(--acc); }
+.bib { position: relative; margin-top: 22px; }
+.bib pre { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; overflow-x: auto; font: 13.5px/1.6 var(--mono); color: var(--ink); }
+.bib button { position: absolute; top: 10px; right: 10px; border: 1px solid var(--line2); background: var(--card2); color: var(--mute); border-radius: 8px; padding: 3px 12px; cursor: pointer; font-size: 13px; }
+.bib button:hover { color: var(--acc2); border-color: var(--acc); }
+footer { padding: 46px clamp(18px, 5vw, 48px) 64px; color: var(--dim); font-size: 13px; border-top: 1px solid var(--line); }
+footer .wrap { display: grid; gap: 8px; }
+footer p { margin: 0; max-width: 1000px; }
+footer a { color: var(--mute); text-decoration: underline; text-decoration-color: var(--line2); }
+
+.reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s ease, transform .7s ease; }
+.reveal.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } html { scroll-behavior: auto; } }
+@media (max-width: 1180px) { .bar nav { display: none; } }
+@media (max-width: 980px) {
+  .hero { height: auto; min-height: 0; }
+  .copy { position: relative; left: auto; top: auto; width: auto; padding: 88px 20px 10px; }
+  .copy h1 { font-size: 48px; }
+  .stage { position: relative; height: calc(56.25vw + 170px); min-height: 380px; max-height: 80vh; }
+  .hero.static #loop { left: 0; width: 100%; }
+  .hint { display: none; }
+  .dock { bottom: 20px; }
+  .offline { bottom: 16px; }
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .abs, .tables, .cards { grid-template-columns: 1fr; }
+  .rail { grid-template-columns: repeat(4, 1fr); } .rail .grp { display: none; }
+  .step, .step.flip { grid-template-columns: 1fr; } .step.flip .text { order: 0; }
+  .result { grid-template-columns: 1fr; }
+  .patches { grid-template-columns: repeat(3, 1fr); }
+}
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <a class="brand" href="#top"><i></i>PatchLocks</a>
+  <div class="right">
+    <nav aria-label="Sections">
+      <a href="#abstract"><span class="en">Abstract</span><span class="zh">摘要</span></a>
+      <a href="#method"><span class="en">Method</span><span class="zh">方法</span></a>
+      <a href="#results"><span class="en">Results</span><span class="zh">结果</span></a>
+      <a href="#code"><span class="en">Code release</span><span class="zh">公开代码</span></a>
+      <a href="#video"><span class="en">Video</span><span class="zh">视频</span></a>
+      <a href="#bibtex">BibTeX</a>
+    </nav>
+    <div class="lang" role="group" aria-label="Language"><button data-lang="en" aria-pressed="true">EN</button><button data-lang="zh-CN" aria-pressed="false">中文</button></div>
+  </div>
+</header>
+
+<section class="hero" id="top">
+  <div class="copy">
+    <h1>PatchLocks</h1>
+    <p class="title">Strand-Based Animal Fur Reconstruction with a Geometry-Conditioned Patch Diffusion Prior</p>
+    <p class="authors">Ziyue Zeng<sup>1</sup> &nbsp; Weijing Xie<sup>1</sup> &nbsp; Yiyan Wang<sup>2</sup> &nbsp; Hiroshi Watanabe<sup>1</sup></p>
+    <p class="affil"><sup>1</sup><span class="en">Waseda University</span><span class="zh">早稻田大学</span> &nbsp;&nbsp; <sup>2</sup><span class="en">The University of Tokyo</span><span class="zh">东京大学</span></p>
+    <div class="links">
+      <a class="btn" id="paper" href="#bibtex"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M5.5 8h5M5.5 10.5h5M5.5 13h3"/></svg><span id="paperlab">Paper</span></a>
+      <a class="btn" href="https://github.com/CCdydy/diffusion_pet"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="en">Code</span><span class="zh">代码</span></a>
+      <a class="btn" href="https://huggingface.co/zengzzy/diffusion_pet"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7z"/><path d="M2.5 4.5L8 7.5l5.5-3M8 7.5v7"/></svg><span class="en">Prior weights</span><span class="zh">先验权重</span></a>
+      <a class="btn" href="#video"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5v11l9-5.5z"/></svg><span class="en">Video</span><span class="zh">视频</span></a>
+      <a class="btn" href="#bibtex"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 9.5C2 6 3.6 3.6 6.5 2.5l.6 1C5.3 4.4 4.6 5.6 4.5 7H7v5.5H2zm7 0C9 6 10.6 3.6 13.5 2.5l.6 1c-1.8.9-2.5 2.1-2.6 3.5H14v5.5H9z"/></svg>BibTeX</a>
+    </div>
+  </div>
+  <div class="stage" id="stage">
+    <canvas id="view" aria-label="Live fur renderer: drag on the body to stroke, right-drag to orbit"></canvas>
+    <video id="loop" muted loop playsinline preload="none" aria-label="Recorded clip of the fox's coat in wind"></video>
+    <div id="brush"></div>
+    <div class="status" id="stat"></div>
+    <div class="dock" role="toolbar" aria-label="Viewer controls">
+      <div class="seg" id="animals" role="group" aria-label="Animal"></div>
+      <div class="sep"></div>
+      <div class="seg" id="looks" role="group" aria-label="Look">
+        <button data-look="color" aria-pressed="true"><span class="en">Colored</span><span class="zh">上色</span></button><button data-look="grey" aria-pressed="false"><span class="en">Uncolored</span><span class="zh">未上色</span></button><button data-look="body" aria-pressed="false"><span class="en">Body</span><span class="zh">身体</span></button>
+      </div>
+      <div class="sep"></div>
+      <label class="slider"><span class="en">Wind</span><span class="zh">风</span> <input id="wind" type="range" min="0" max="1" step="0.05" value="0" aria-label="Wind"></label>
+      <label class="slider"><span class="en">Hand</span><span class="zh">手</span> <input id="radius" type="range" min="0.03" max="0.14" step="0.005" value="0.06" aria-label="Hand size"></label>
+      <button class="icon" id="reset" title="R"><span class="en">Reset fur</span><span class="zh">毛复位</span></button>
+      <button class="icon" id="home" title="H"><span class="en">Reset view</span><span class="zh">视角复位</span></button>
+    </div>
+    <div class="hint"><span class="en"><b>Left-drag</b> on the body: stroke · <b>right-drag</b> or drag beside it: orbit · <b>click, then scroll</b>: zoom · <b>double-click</b>: center there</span><span class="zh"><b>按住左键</b>在身上拖动：抚摸 · <b>右键</b>或在空白处拖动：旋转 · <b>点一下画面后滚轮</b>：缩放 · <b>双击</b>：以该处为中心</span></div>
+    <div class="offline" id="offline"><span class="en"><b>A recorded clip of the code release's output.</b> To stroke the fur yourself, run the live viewer from the code on a machine with an NVIDIA GPU: <code>bash showcase/serve.sh &lt;runs&gt; &lt;site&gt;</code>.</span><span class="zh"><b>这是公开代码输出的录制片段。</b>想亲手抚摸，在有 NVIDIA 显卡的机器上运行代码里的实时查看器：<code>bash showcase/serve.sh &lt;runs&gt; &lt;site&gt;</code>。</span></div>
+    <div class="veil" id="wait"><span></span></div>
+  </div>
+</section>
+
+<div class="stats reveal">
+  <div class="stat"><b><span class="en">1.2M</span><span class="zh">120<small>万</small></span></b><span class="en">strands per groom, from 12 views and a furless mesh</span><span class="zh">根发丝，来自 12 个视角和无毛网格</span></div>
+  <div class="stat"><b>6.6–10.5<small><span class="en">min</span><span class="zh">分钟</span></small></b><span class="en">per animal on one GPU, without per-animal training; earlier methods optimize for 52 min to 10 h</span><span class="zh">每只动物，单张 GPU，无需逐动物训练；此前方法逐动物优化 52 分钟到 10 小时</span></div>
+  <div class="stat"><b>≈ ½</b><span class="en">the Chamfer distance of one fur swatch grown over the body (3.62 → 1.76 mm, synthetic animals with ground-truth strands)</span><span class="zh">把单块毛发样片铺满全身相比，Chamfer 距离约减半（3.62 → 1.76 mm，带真值发丝的合成动物）</span></div>
+  <div class="stat"><b>14%<small><span class="en">vs 32%</span><span class="zh">对 32%</span></small></b><span class="en">of the visible paw skin left uncovered, against NeuralFur (mean over five animals)</span><span class="zh">可见爪部皮肤未被毛覆盖，NeuralFur 为 32%（五只动物平均）</span></div>
+</div>
+
+<section class="block" id="abstract">
+  <div class="wrap">
+    <p class="eyebrow"><span class="en">Abstract</span><span class="zh">摘要</span></p>
+    <h2><span class="en">One fur prior, learned on patches, for any animal mesh</span><span class="zh">在小块上学到的毛发先验，适用于任意动物网格</span></h2>
+    <div class="abs">
+      <div class="reveal">
+        <p class="en">Learned strand priors drive human hair reconstruction, but they live on a shared scalp map. Animal bodies vary too much for one low-distortion map, and no captured strand data of fur exist, so existing multi-view methods optimize each animal for hours under human-hair priors. <b>PatchLocks</b> instead trains its own fur prior: a patch diffusion model conditioned on multi-view image features and the local skin geometry, trained on a synthetic fur dataset that we generate. Patches fit a furless mesh of any topology, and the prior, sampled at every location, supplies the strand shape and predicts the length inside the silhouette. A lightweight multi-view fit only has to set what the images observe: the flow, the rise of the visible fur, and the length at the silhouette. A groom of 1.2M strands takes 6.6–10.5 min on one GPU, without per-animal training. On held-out synthetic animals with ground-truth strands, skin-geometry conditioning and per-location sampling each lower the strand lift and shape errors, and the full pipeline roughly halves the Chamfer distance relative to growing a single fur swatch over the whole body. On the five NeuralFur animals, our grooms are on par with NeuralFur's in silhouette IoU and, rooted over the whole mesh, leave 14% of the visible paw skin uncovered, against 32%.</p>
+        <p class="zh">学习得到的发丝先验推动了人类头发重建，但这些先验定义在所有头部共享的头皮映射上。动物的身体差异太大，找不到一张低畸变的共享映射，也没有采集到的毛发发丝数据，因此现有的多视角方法要在人类头发先验下对每只动物优化数小时。<b>PatchLocks</b> 训练了自己的毛发先验：一个以多视角图像特征和局部皮肤几何为条件的分块扩散模型，训练数据是我们自己生成的合成毛发数据集。小块可以贴合任意拓扑的无毛网格；先验在每个位置采样，给出发丝的形状，并预测轮廓以内的长度。轻量的多视角拟合只需确定图像能观察到的量：毛流、可见毛发立起的程度，以及轮廓处的长度。一套 120 万根发丝的毛发在单张 GPU 上需要 6.6–10.5 分钟，不需要逐动物训练。在带真值发丝的留出合成动物上，皮肤几何条件和逐位置采样各自降低了发丝的立起误差和形状误差；与把单块毛发样片铺满全身相比，完整流程把 Chamfer 距离大约减半。在 NeuralFur 的五只动物上，我们的毛发在轮廓 IoU 上与 NeuralFur 相当；发根铺满整个网格，可见爪部皮肤只有 14% 未被覆盖，NeuralFur 为 32%。</p>
+      </div>
+      <figure class="reveal" style="margin:0">
+        <div class="fig"><img src="assets/paper/teaser.webp" alt="Figure 1 of the paper: the beagle reconstructed by PatchLocks with a window of fur removed to show the surface patches" loading="lazy"></div>
+        <figcaption class="figcap"><span class="en"><b>Patch-wise fur.</b> Top: the beagle of the NeuralFur benchmark, reconstructed by PatchLocks (1.2M strands from 12 views in 9.6 min on one GPU); a window of fur is removed to show the surface patches. Bottom: one diffusion prior samples the strands of every patch (dyed per patch), and a multi-view fit with surface growth merges them into the coat. Colors are for display only.</span><span class="zh"><b>逐块生成的毛发。</b>上：NeuralFur 基准中的比格犬，由 PatchLocks 重建（12 个视角，120 万根发丝，单张 GPU 9.6 分钟）；挖掉一块毛，露出表面小块。下：同一个扩散先验为每个小块采样发丝（按块染色），多视角拟合与表面生长把它们合成整身毛发。颜色仅用于显示。</span></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="method">
+  <div class="wrap">
+    <p class="eyebrow"><span class="en">Method</span><span class="zh">方法</span></p>
+    <h2><span class="en">A prior for what the images cannot see, a fit for what they can</span><span class="zh">图像看不到的交给先验，看得到的交给拟合</span></h2>
+    <p class="lead"><span class="en">Given calibrated views and a furless body mesh with coarse part labels, PatchLocks reconstructs a strand groom in three steps, with no per-animal gradient descent.</span><span class="zh">输入是标定好的多视角图像和带粗略部位标注的无毛身体网格。PatchLocks 分三步重建发丝级毛发，全程没有逐动物的梯度优化。</span></p>
+    <figure class="reveal" style="margin:28px 0 0">
+      <div class="fig"><img src="assets/paper/overview.webp" alt="Figure 2 of the paper: method overview on the beagle" loading="lazy"></div>
+      <figcaption class="figcap"><span class="en">Method overview on the beagle. (a) A geometry-conditioned patch diffusion prior samples the fur of every surface patch, and its coat head predicts the strand length. (b) A multi-view fit estimates the flow, the 3D direction of the visible fur (Δθ), and the length at the silhouette (Δℓ). (c) Strands grow anchored to the surface.</span><span class="zh">以比格犬为例的方法总览。(a) 几何条件的分块扩散先验为每个表面小块采样毛发，毛层头预测发丝长度。(b) 多视角拟合估计毛流、可见毛发的 3D 方向（Δθ）和轮廓处的长度（Δℓ）。(c) 发丝锚定在表面上生长。</span></figcaption>
+    </figure>
+    <div class="cards">
+      <div class="card reveal"><h3><i>(a)</i><span class="en">Geometry-conditioned patch prior</span><span class="zh">几何条件的分块先验</span></h3>
+        <p class="en">Overlapping surface patches with a local frame replace the human scalp map, so one prior covers a furless mesh of any topology. An EDM denoiser samples a 64×64 texture of strand latents per patch, conditioned on image features fused over up to four views and on the skin geometry under the patch (height, normal, world up); a coat head predicts the length. Trained only on synthetic grooms of nine coat types on dog bodies, it is applied unchanged to cats, foxes, pandas and tigers.</p>
+        <p class="zh">带局部坐标系、互相重叠的表面小块取代了人类头发的头皮映射，所以一个先验能覆盖任意拓扑的无毛网格。EDM 去噪器为每个小块采样 64×64 的发丝隐码纹理，条件是最多四个视角融合的图像特征，以及小块下方的皮肤几何（高度、法向、世界上方向）；毛层头预测长度。模型只在狗身上九种毛型的合成毛发上训练，原样用于猫、狐狸、熊猫和老虎。</p></div>
+      <div class="card b reveal"><h3><i>(b)</i><span class="en">Fitting what images observe</span><span class="zh">只拟合图像能看到的量</span></h3>
+        <p class="en">The prior already supplies the strand shape and the length inside the silhouette. The fit sets three fields, each in closed form or by fixed-point updates, in 30–62 s: the flow φ from structure-tensor orientations in every view, the 3D direction d of the visible fur, and a per-patch length scale ℓ where the silhouette shows the coat. It uses masks and orientations, not colors.</p>
+        <p class="zh">发丝形状和轮廓以内的长度已经由先验给出。拟合只确定三个场，各自闭式求解或用不动点迭代，耗时 30–62 秒：由各视角结构张量方向求出的毛流 φ、可见毛发的 3D 方向 d，以及在轮廓能看到毛层的地方按小块修正的长度比例 ℓ。它只用掩码和方向，不用颜色。</p></div>
+      <div class="card c reveal"><h3><i>(c)</i><span class="en">Surface-anchored growth</span><span class="zh">锚定在表面的生长</span></h3>
+        <p class="en">1.2M roots, spread by surface area and attached to the mesh by face and barycentric coordinates, take a blend of the strands that the covering patches predict at their location. Each strand is turned to the fitted flow, bent toward d on the body and tail, and scaled by the length correction.</p>
+        <p class="zh">120 万个发根按面积均匀撒在网格上，用面索引和重心坐标固定。每个发根取覆盖它的各小块在该处预测的发丝的混合，再转到拟合的毛流方向，在身体和尾巴上朝 d 弯曲，并按长度修正缩放。</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="results">
+  <div class="wrap">
+    <p class="eyebrow"><span class="en">Results in the paper</span><span class="zh">论文中的结果</span></p>
+    <h2><span class="en">Five species, one model, minutes per animal</span><span class="zh">五个物种，一个模型，每只几分钟</span></h2>
+    <p class="lead"><span class="en">The NeuralFur benchmark: five animals of the ARTEMIS dataset (path-traced renderings of artist-made animals, 36 calibrated views each) with NeuralFur's furless meshes. We fit 12 views and evaluate on the other 24; NeuralFur's released grooms were fitted to all 36. Both grooms are rendered with the same strand count, radius and gray material, so that differences are geometric.</span><span class="zh">NeuralFur 基准：ARTEMIS 数据集里的五只动物（艺术家制作的动物经路径追踪渲染，每只 36 个标定视角），网格用 NeuralFur 提供的无毛网格。我们拟合 12 个视角，在另外 24 个视角上评测；NeuralFur 发布的结果拟合了全部 36 个视角。两边用同样的发丝数、半径和灰色材质渲染，只比较几何。</span></p>
+    <div class="ftabs" id="ftabs" role="group" aria-label="Figures">
+      <button data-f="nf_compare" aria-pressed="true"><span class="en">Held-out views</span><span class="zh">留出视角</span></button>
+      <button data-f="nf_zoom" aria-pressed="false"><span class="en">Body and paw close-ups</span><span class="zh">身体与爪部特写</span></button>
+      <button data-f="length" aria-pressed="false"><span class="en">Strand length</span><span class="zh">发丝长度</span></button>
+      <button data-f="seams" aria-pressed="false"><span class="en">Seams</span><span class="zh">接缝</span></button>
+      <button data-f="fur_detail" aria-pressed="false"><span class="en">Fur detail</span><span class="zh">毛发细节</span></button>
+      <button data-f="patches" aria-pressed="false"><span class="en">Patches vs. ground truth</span><span class="zh">小块对真值</span></button>
+    </div>
+    <div class="reveal">
+      <figure class="fpanel on" data-f="nf_compare" style="margin:0"><div class="fig"><img src="assets/paper/nf_compare.webp" alt="Comparison with NeuralFur on held-out views" loading="lazy"></div>
+        <figcaption class="figcap"><span class="en">Comparison with NeuralFur in views that our 12-view input does not use (NeuralFur was optimized on all 36 views): the image, NeuralFur's released groom, and ours from 12 views, with 500K strands of the same radius and gray material.</span><span class="zh">在我们 12 视角输入没用到的视角上与 NeuralFur 对比（NeuralFur 用全部 36 个视角优化）：图像、NeuralFur 发布的毛发、我们 12 视角的结果；都用 50 万根同半径的发丝和灰色材质。</span></figcaption></figure>
+      <figure class="fpanel" data-f="nf_zoom" style="margin:0"><div class="fig"><img src="assets/paper/nf_zoom.webp" alt="Body and paw windows" loading="lazy"></div>
+        <figcaption class="figcap"><span class="en">Windows on the body (orange) and on a paw (blue): the image, NeuralFur, and ours. On the beagle, NeuralFur's coat parts along a line from the shoulder over the flank; ours stays continuous and covers the paws.</span><span class="zh">身体（橙框）和爪部（蓝框）的局部：图像、NeuralFur、我们。比格犬上 NeuralFur 的毛从肩膀经体侧分出一条线；我们的毛保持连续，并覆盖住爪子。</span></figcaption></figure>
+      <figure class="fpanel" data-f="length" style="margin:0"><div class="fig"><img src="assets/paper/length.webp" alt="Strand length maps" loading="lazy"></div>
+        <figcaption class="figcap"><span class="en">Strand length on both sides of the beagle (cm, one log color scale): one length per body part in NeuralFur's groom, continuous in ours.</span><span class="zh">比格犬两侧的发丝长度（厘米，同一个对数色标）：NeuralFur 每个身体部位一个长度，我们的长度连续变化。</span></figcaption></figure>
+      <figure class="fpanel" data-f="seams" style="margin:0"><div class="fig narrow"><img src="assets/paper/seams.webp" alt="Seams of both grooms" loading="lazy"></div>
+        <figcaption class="figcap"><span class="en">Seams of both grooms in the same windows. White tiger: length steps at NeuralFur's part boundaries. Fox: a length step with bare skin at NeuralFur's neck (red), and a crease in our coat at the hip (blue).</span><span class="zh">两种毛发在相同窗口里的接缝。白虎：NeuralFur 在部位边界处有长度台阶。狐狸：NeuralFur 颈部有长度台阶并露出皮肤（红框），我们的毛在髋部有一道褶（蓝框）。</span></figcaption></figure>
+      <figure class="fpanel" data-f="fur_detail" style="margin:0"><div class="fig"><img src="assets/paper/fur_detail.webp" alt="Fur detail of the five reconstructions" loading="lazy"></div>
+        <figcaption class="figcap"><span class="en">Fur detail of the five reconstructions (final 12-view grooms, 1.2M strands of 32 points). The colors are <b>not</b> taken from the images: every coat is shown in one uniform display color with the same shader and lighting, so only the strand geometry differs between rows.</span><span class="zh">五只动物的毛发细节（12 视角的最终结果，120 万根发丝、每根 32 个点）。颜色<b>不是</b>从图像得到的：每只动物用一个统一的显示颜色、同样的着色器和光照，各行只有发丝几何不同。</span></figcaption></figure>
+      <figure class="fpanel" data-f="patches" style="margin:0"><div class="fig"><img src="assets/paper/patches.webp" alt="Belly patches against ground truth" loading="lazy"></div>
+        <figcaption class="figcap"><span class="en">Belly patches of three held-out synthetic bodies in side view (skin in gray; arrow: world up): ground truth, our prior, the same network without skin geometry, and procedural growth; numbers: shape error.</span><span class="zh">三个留出合成身体上的腹部小块，侧视（皮肤为灰色，箭头为世界上方向）：真值、我们的先验、去掉皮肤几何条件的同一网络、程序化生长；数字为形状误差。</span></figcaption></figure>
+    </div>
+    <div class="tables">
+      <div class="tcard reveal">
+        <h3><span class="en">NeuralFur benchmark</span><span class="zh">NeuralFur 基准</span></h3>
+        <p class="sub"><span class="en">Silhouette IoU and the share of visible paw skin left uncovered, mean over the 24 views that our input does not use.</span><span class="zh">轮廓 IoU 和可见爪部皮肤未被覆盖的比例，取我们输入没用到的 24 个视角的平均。</span></p>
+        <table class="paper">
+          <tr><th></th><th colspan="2">IoU ↑</th><th colspan="2"><span class="en">Paw skin uncovered ↓</span><span class="zh">爪部皮肤未覆盖 ↓</span></th></tr>
+          <tr><th></th><th>NeuralFur</th><th><span class="en">Ours</span><span class="zh">我们</span></th><th>NeuralFur</th><th><span class="en">Ours</span><span class="zh">我们</span></th></tr>
+          <tr><td><span class="en">Beagle</span><span class="zh">比格犬</span></td><td>.785</td><td class="best">.789<span class="up">▲</span></td><td>47.4%</td><td class="best">23.3%</td></tr>
+          <tr><td><span class="en">Cat</span><span class="zh">猫</span></td><td>.759</td><td class="best">.772<span class="up">▲</span></td><td>20.6%</td><td class="best">14.5%</td></tr>
+          <tr><td><span class="en">Fox</span><span class="zh">狐狸</span></td><td>.894</td><td class="best">.895</td><td>44.1%</td><td class="best">16.0%</td></tr>
+          <tr><td><span class="en">Panda</span><span class="zh">熊猫</span></td><td class="best">.981</td><td>.968<span class="down">▼</span></td><td>16.0%</td><td class="best">4.7%</td></tr>
+          <tr><td><span class="en">White tiger</span><span class="zh">白虎</span></td><td>.920</td><td>.920</td><td>33.6%</td><td class="best">13.5%</td></tr>
+          <tr class="sep"><td><span class="en">Time</span><span class="zh">用时</span></td><td colspan="2" style="text-align:left"><span class="en">NeuralFur ~10 h (A100, as reported)</span><span class="zh">NeuralFur 约 10 小时（A100，原文报告）</span></td><td colspan="2"><span class="en">ours 9.6 min (beagle, RTX 4090)</span><span class="zh">我们 9.6 分钟（比格犬，RTX 4090）</span></td></tr>
+        </table>
+        <p class="figcap"><span class="en">▲/▼: IoU significantly higher/lower than NeuralFur's (Wilcoxon signed-rank test over the 24 views, p &lt; 0.05). NeuralFur was fitted to all 36 views, including the 24 evaluation views.</span><span class="zh">▲/▼：IoU 显著高于/低于 NeuralFur（24 个视角上的 Wilcoxon 符号秩检验，p &lt; 0.05）。NeuralFur 拟合了全部 36 个视角，包括这 24 个评测视角。</span></p>
+      </div>
+      <div class="tcard reveal">
+        <h3><span class="en">Synthetic animals with ground-truth strands</span><span class="zh">带真值发丝的合成动物</span></h3>
+        <p class="sub"><span class="en">Ten held-out bodies, means over bodies; CD in mm.</span><span class="zh">十个留出身体，取平均；CD 单位为毫米。</span></p>
+        <table class="paper">
+          <tr><th><span class="en">Variant</span><span class="zh">变体</span></th><th><span class="en">Len.</span><span class="zh">长度</span> ↓</th><th><span class="en">Lift</span><span class="zh">立起</span> ↓</th><th><span class="en">Shape</span><span class="zh">形状</span> ↓</th><th>CD ↓</th></tr>
+          <tr><td><span class="en">A · one canonical swatch</span><span class="zh">A · 单块毛发样片</span></td><td>0.741</td><td>0.228</td><td>0.172</td><td>3.62</td></tr>
+          <tr><td><span class="en">B · prior, one shape</span><span class="zh">B · 先验，全身同一形状</span></td><td>0.260</td><td>0.170</td><td>0.128</td><td>2.24</td></tr>
+          <tr><td><span class="en">E · prior per location</span><span class="zh">E · 先验逐位置采样</span></td><td>0.260</td><td>0.124</td><td>0.110</td><td>2.02</td></tr>
+          <tr class="ours"><td><span class="en">F · E + image fit (ours)</span><span class="zh">F · E + 图像拟合（我们）</span></td><td class="best">0.231</td><td class="best">0.115</td><td class="best">0.108</td><td class="best">1.76</td></tr>
+          <tr class="sep"><td><span class="en">D · E without skin geometry</span><span class="zh">D · E 去掉皮肤几何</span></td><td>0.256</td><td>0.155</td><td>0.123</td><td>2.06</td></tr>
+        </table>
+        <p class="figcap"><span class="en">Lift: normal rise over arc length; shape: error after normalizing length and azimuth. The paper and its supplement add per-body counts, curved-skin tests and point-based scores.</span><span class="zh">立起：沿法向的升高除以弧长；形状：归一化长度和方位角之后的误差。论文和补充材料里还有逐身体统计、曲面皮肤测试和基于点的指标。</span></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="code">
+  <div class="wrap">
+    <p class="eyebrow"><span class="en">Code release</span><span class="zh">公开代码</span></p>
+    <h2><span class="en">The released pipeline, step by step</span><span class="zh">公开代码的完整流程，逐步展示</span></h2>
+    <p class="lead"><span class="en"><a href="https://github.com/CCdydy/diffusion_pet">github.com/CCdydy/diffusion_pet</a> holds the code, the trained prior and the data generator. One command, <code>bash pipeline/run.sh &lt;case&gt; &lt;run&gt;</code>, goes from the views and the mesh to colored strands. Every picture below is a real intermediate result of one run on the cat, from the same camera.</span><span class="zh"><a href="https://github.com/CCdydy/diffusion_pet">github.com/CCdydy/diffusion_pet</a> 里有代码、训练好的先验和数据生成器。一条命令 <code>bash pipeline/run.sh &lt;case&gt; &lt;run&gt;</code> 从图像和网格一直跑到上色的发丝。下面每张图都是猫在一次运行中真实的中间结果，相机视角相同。</span></p>
+    <div class="note-box"><span class="en"><b>Beyond the paper.</b> The release runs PatchLocks with two additions that are not part of the paper and not in its evaluation: the mesh is first registered to the image outlines (②), and the grown strands are then colored and fine-tuned by differentiable strand splatting (⑤). The scores in this section and the next are of the code release.</span><span class="zh"><b>论文之外的部分。</b>公开代码在 PatchLocks 之外加了两步，它们不在论文里，也不在论文的评测里：先把网格配准到图像轮廓（②），再用可微的发丝泼溅给长好的发丝上色并微调（⑤）。本节和下一节的数字都是公开代码的结果。</span></div>
+    <div class="rail reveal" id="rail"></div>
+    <div id="steps"></div>
+  </div>
+</section>
+
+<section class="block" id="colored">
+  <div class="wrap">
+    <p class="eyebrow"><span class="en">Code release · colored results</span><span class="zh">公开代码 · 上色结果</span></p>
+    <h2><span class="en">Colored strands on held-out views</span><span class="zh">上色发丝在留出视角上的表现</span></h2>
+    <p class="lead"><span class="en">For every animal, 12 views are fitted and the other 24 are only used for scoring. Drag the line in the picture to compare.</span><span class="zh">每只动物 12 个视角用于拟合，另外 24 个视角只用来打分。拖动图片中间的竖线对比。</span></p>
+    <div class="pick" id="pick" role="group" aria-label="Animal"></div>
+    <div class="result reveal">
+      <div class="media">
+        <div class="tabs" id="mode" role="group" aria-label="Comparison">
+          <button data-m="held" aria-pressed="true"><span class="en">Image ↔ render (held-out view)</span><span class="zh">图像 ↔ 渲染（留出视角）</span></button><button data-m="color" aria-pressed="false"><span class="en">PatchLocks strands ↔ colored</span><span class="zh">PatchLocks 发丝 ↔ 上色后</span></button>
+        </div>
+        <div id="rcmp"></div>
+        <p class="cap" id="rcap"></p>
+      </div>
+      <div class="side" id="rside"></div>
+    </div>
+    <div class="scroll"><table class="all reveal" id="table"></table></div>
+  </div>
+</section>
+
+<section class="block alt" id="video">
+  <div class="wrap">
+    <p class="eyebrow"><span class="en">Video</span><span class="zh">视频</span></p>
+    <h2><span class="en">The released pipeline in one video</span><span class="zh">一段视频看完公开代码的流程与输出</span></h2>
+    <p class="lead"><span class="en">The real intermediate results of every step on the cat, the fox's coat in wind and under a hand, then all five animals with their scores.</span><span class="zh">猫在每一步的真实中间结果，狐狸的毛被风吹、被手抚摸，最后是五只动物和它们的分数。</span></p>
+    <div class="vid reveal"><video id="demo" controls preload="metadata" playsinline></video></div>
+    <div class="chapters" id="chapters"></div>
+  </div>
+</section>
+
+<section class="block" id="bibtex">
+  <div class="wrap">
+    <p class="eyebrow">BibTeX</p>
+    <h2><span class="en">Citation</span><span class="zh">引用</span></h2>
+    <div class="bib"><pre id="bibtext"></pre><button id="copybib"><span class="en">Copy</span><span class="zh">复制</span></button></div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p><span class="en">Data: the five animals are path-traced renderings from the ARTEMIS dataset (<a href="https://github.com/HaiminLuo/Artemis">Luo et al., ACM TOG 2022</a>), with the furless meshes and the benchmark protocol of NeuralFur (<a href="https://github.com/Vanessik/NeuralFur">Sklyarova et al., 3DV 2026</a>; released under CC BY-NC-SA 4.0). Images of these animals on this page are shown for research comparison.</span><span class="zh">数据：五只动物是 ARTEMIS 数据集中的路径追踪渲染图（<a href="https://github.com/HaiminLuo/Artemis">Luo 等，ACM TOG 2022</a>），无毛网格和评测协议来自 NeuralFur（<a href="https://github.com/Vanessik/NeuralFur">Sklyarova 等，3DV 2026</a>，以 CC BY-NC-SA 4.0 发布）。本页中这些动物的图像仅用于研究对比。</span></p>
+    <p><span class="en">The strand-splatting renderer of the code release is our own reimplementation of <a href="https://arxiv.org/abs/2611.12716">Spaghetti Splatting</a> (Shramko et al.); its projection and color model follow the shaders of the authors' WebGPU viewer. Video, recorded clip and colored results on this page are rendered from the outputs of the released code.</span><span class="zh">公开代码中的发丝泼溅渲染器是我们对 <a href="https://arxiv.org/abs/2611.12716">Spaghetti Splatting</a>（Shramko 等）的独立重新实现，投影和颜色模型参照了原作者 WebGPU 查看器的着色器。本页的视频、录制片段和上色结果都由公开代码的输出渲染。</span></p>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+<script>
+/* ---------------- settings ---------------- */
+const ARXIV = '';                         // arXiv identifier, e.g. '2612.01234': fills the Paper button and the BibTeX
+const REPO = 'https://github.com/CCdydy/diffusion_pet';
+
+const SITE = window.SITE || { animals: [], pipeline: null };
+const $ = id => document.getElementById(id);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const A = p => 'assets/' + p;
+const fmt = (v, d) => (+v).toFixed(d);
+const NUM = '①②③④⑤⑥⑦';
+const NAMES = { beagle: ['Beagle', '比格犬'], cat: ['Cat', '猫'], fox: ['Fox', '狐狸'], panda: ['Panda', '熊猫'], whiteTiger: ['White tiger', '白虎'] };
+const isZh = () => document.documentElement.lang !== 'en';
+const t = (en, zh) => isZh() ? zh : en;
+const nameOf = id => t(...(NAMES[id] || [id, id]));
+const PIPE = SITE.pipeline || {};
+const CAT = SITE.animals.find(a => a.id === 'cat') || SITE.animals[0] || { timing: [] };
+const sec = k => (CAT.timing.find(x => x.step === k) || {}).seconds || 0;
+const mins = s => s >= 90 ? t(fmt(s / 60, 1) + ' min', fmt(s / 60, 1) + ' 分钟') : t(Math.round(s) + ' s', Math.round(s) + ' 秒');
+const renders = [];                       // what to redraw when the language changes
+
+/* ---------------- reveal on scroll ---------------- */
+const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }, { threshold: .12 });
+const reveal = root => root.querySelectorAll('.reveal:not(.in)').forEach(e => io.observe(e));
+
+/* ---------------- before / after slider ---------------- */
+function compare(a, b, la, lb, opt = {}) {
+  const c = el('div', 'cmp');
+  c.style.setProperty('--ar', opt.ar || 1.45);
+  if (opt.bg) c.style.setProperty('--cmpbg', opt.bg);
+  c.innerHTML = `<img class="a" alt="${la}" src="${a}"><img class="b" alt="${lb}" src="${b}"><div class="line"></div><div class="knob">⇆</div>` +
+    `<span class="lab l">${opt.dl ? `<i style="background:${opt.dl}"></i>` : ''}${la}</span><span class="lab r">${opt.dr ? `<i style="background:${opt.dr}"></i>` : ''}${lb}</span>`;
+  const set = x => c.style.setProperty('--x', (Math.max(0, Math.min(1, x)) * 100).toFixed(2) + '%');
+  let drag = false;
+  const at = e => { const r = c.getBoundingClientRect(); set((e.clientX - r.left) / r.width); };
+  c.addEventListener('pointerdown', e => { drag = true; c.setPointerCapture(e.pointerId); at(e); });
+  c.addEventListener('pointermove', e => { if (drag) at(e); });
+  c.addEventListener('pointerup', () => { drag = false; });
+  c.tabIndex = 0;
+  c.setAttribute('role', 'slider'); c.setAttribute('aria-label', `${la} / ${lb}`);
+  c.addEventListener('keydown', e => {
+    const x = parseFloat(getComputedStyle(c).getPropertyValue('--x')) / 100 || .5;
+    if (e.key === 'ArrowLeft') set(x - .05); if (e.key === 'ArrowRight') set(x + .05);
+  });
+  set(opt.start ?? .5);
+  // one slow sweep the first time it shows, so it is clear that it moves
+  new IntersectionObserver((es, o) => {
+    if (!es[0].isIntersecting) return; o.disconnect();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const t0 = performance.now();
+    const tick = now => { const u = Math.min(1, (now - t0) / 1800); if (!drag) set(.5 + .32 * Math.sin(u * Math.PI * 2) * (1 - u)); if (u < 1) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }, { threshold: .5 }).observe(c);
+  return c;
+}
+
+/* ---------------- paper links and figures ---------------- */
+function paperLinks() {
+  const p = $('paper');
+  if (ARXIV) { p.href = 'https://arxiv.org/abs/' + ARXIV; p.classList.remove('off'); $('paperlab').textContent = t('Paper (arXiv)', '论文（arXiv）'); }
+  else { p.removeAttribute('href'); p.classList.add('off'); $('paperlab').textContent = t('arXiv (coming soon)', 'arXiv（即将上线）'); }
+  const title = 'PatchLocks: Strand-Based Animal Fur Reconstruction with a Geometry-Conditioned Patch Diffusion Prior';
+  const author = 'Zeng, Ziyue and Xie, Weijing and Wang, Yiyan and Watanabe, Hiroshi';
+  $('bibtext').textContent = ARXIV
+    ? `@article{zeng2026patchlocks,\n  title   = {${title}},\n  author  = {${author}},\n  journal = {arXiv preprint arXiv:${ARXIV}},\n  year    = {2026}\n}`
+    : `@misc{zeng2026patchlocks,\n  title        = {${title}},\n  author       = {${author}},\n  year         = {2026},\n  howpublished = {\\url{${REPO}}}\n}`;
+}
+renders.push(paperLinks);
+$('copybib').onclick = () => {
+  const done = () => { const b = $('copybib'); b.dataset.t = b.innerHTML; b.textContent = t('Copied', '已复制'); setTimeout(() => { b.innerHTML = b.dataset.t; }, 1400); };
+  if (navigator.clipboard) navigator.clipboard.writeText($('bibtext').textContent).then(done, () => {});
+  else { const r = document.createRange(); r.selectNodeContents($('bibtext')); getSelection().removeAllRanges(); getSelection().addRange(r); }
+};
+for (const b of $('ftabs').children) b.onclick = () => {
+  for (const o of $('ftabs').children) o.setAttribute('aria-pressed', o === b);
+  document.querySelectorAll('.fpanel').forEach(p => p.classList.toggle('on', p.dataset.f === b.dataset.f));
+};
+
+/* ---------------- code release: rail and steps ---------------- */
+const STEPS = () => [
+  { t: t('Input', '输入'), time: '—', id: 's1' },
+  { t: t('Mesh registration', '网格配准'), time: mins(sec('pass1') + sec('reg')), id: 's2', add: true },
+  { t: t('Flow and patches', '毛流 · 分块'), time: '', id: 's3' },
+  { t: t('Patch diffusion prior', '扩散先验生成发丝'), time: mins(sec('groom')), id: 's4' },
+  { t: t('Strand-splatting color', '3DGS 上色 · 微调'), time: mins(sec('fit')), id: 's5', add: true },
+  { t: t('Held-out scores', '留出视角评测'), time: t('within ⑤', '包含在 ⑤ 中'), id: 's6' },
+  { t: t('Explicit strands', '可交互的发丝'), time: t('live', '实时'), id: 's7' },
+];
+function rail() {
+  const r = $('rail'); r.innerHTML = '';
+  const S = STEPS();
+  S.forEach((s, i) => { const a = el('a', s.add ? 'add' : '', `<i>${NUM[i]}</i><b>${s.t}</b><small>${i === 2 ? t('with ④: ', '与 ④ 共 ') + mins(sec('groom')) : s.time}</small>`); a.href = '#' + s.id; r.append(a); });
+  place();
+}
+function place() {
+  const r = $('rail');
+  for (const g of r.querySelectorAll('.grp')) g.remove();
+  const kids = [...r.querySelectorAll('a')]; if (!kids.length) return;
+  const box = r.getBoundingClientRect();
+  const grp = (cls, name, i0, i1) => {
+    const a = kids[i0].getBoundingClientRect(), b = kids[i1].getBoundingClientRect();
+    const g = el('div', 'grp ' + cls, `<span>${name}</span>`);
+    g.style.left = (a.left - box.left) + 'px'; g.style.width = (b.right - a.left) + 'px'; r.append(g);
+  };
+  grp('pl', t('PatchLocks (the paper)', 'PatchLocks（论文）'), 2, 3); grp('gs', t('Strand splatting (code)', '3D 高斯发丝泼溅（代码新增）'), 4, 5);
+}
+addEventListener('resize', place);
+
+function step(i, flip, tag, html, media, facts) {
+  const S = STEPS();
+  const s = el('div', 'step reveal' + (flip ? ' flip' : '')); s.id = S[i].id;
+  const text = el('div', 'text', `<div class="num">${i + 1}</div><div>${tag || ''}</div><h3>${S[i].t}</h3>${html}`);
+  if (facts) { const ul = el('ul', 'facts'); for (const [k, v] of facts) ul.append(el('li', '', `<span>${k}</span><b>${v}</b>`)); text.append(ul); }
+  const m = el('div', 'media'); m.append(...[].concat(media));
+  s.append(text, m); $('steps').append(s);
+}
+const TAG_PL = () => `<span class="tag">${t('PatchLocks · paper', 'PatchLocks · 论文')}</span>`;
+const TAG_ADD = gs => `<span class="tag add">${t('added in the code, not in the paper', '代码新增，不在论文中')}</span>` + (gs ? `<span class="tag gs">${t('strand splatting', '3D 高斯发丝泼溅')}</span>` : '');
+
+function steps() {
+  const P = PIPE;
+  $('steps').innerHTML = '';
+  const nStrands = P.n_strands || 1.2e6;
+  // 1 input
+  const two = el('div', 'two', `<img src="${A('pipe_photos.jpg')}" alt="${t('the 12 input views', '12 个拟合视角')}"><img src="${A('pipe_mesh.webp')}" alt="${t('furless body mesh', '无毛身体网格')}">`);
+  step(0, false, '', t(`<p>Each animal comes with 36 calibrated views and a furless body mesh. 12 views are used for fitting; the other 24 are held out for scoring and are never used by any step.</p>`,
+    `<p>每只动物有 36 个标定视角的图像和一个无毛身体网格。12 个视角用于拟合；另外 24 个视角留作评测，任何一步都不使用。</p>`),
+    [two, el('p', 'cap', t('Left: the 12 input views of the cat (cropped to the animal). Right: the furless body mesh.', '左：猫的 12 个拟合视角（按动物裁切）；右：无毛身体网格。'))],
+    [[t('Input views', '拟合视角'), `${CAT.fit_views || 12}`], [t('Held-out views', '评测视角'), `${CAT.held_views || 24}`], [t('Body mesh', '身体网格'), t('about 74K vertices', '约 7.4 万顶点')]]);
+  // 2 registration
+  const before = P.outside_before != null ? fmt(P.outside_before, 1) : '–', after = P.outside_after != null ? fmt(P.outside_after, 1) : '–';
+  step(1, true, TAG_ADD(false), t(`<p>The benchmark meshes do not always match the images: <b style="color:var(--red)">${before}%</b> of the cat's mesh lies outside the image outlines. PatchLocks' silhouette step would read such an offset as fur length.</p>
+    <p>The release therefore runs PatchLocks once to estimate the coat height, then an embedded deformation graph moves the mesh inside the outlines, one coat height in, and pulls out places that fall short of the visual hull of the 12 masks.</p>`,
+    `<p>基准提供的网格不总和图像对得上：猫的网格有 <b style="color:var(--red)">${before}%</b> 落在图像轮廓之外。PatchLocks 的轮廓步骤会把这段偏差当成毛的长度。</p>
+    <p>所以公开代码先跑一遍 PatchLocks 估计毛层厚度，再用嵌入式变形图把网格推进轮廓、比轮廓再往里一个毛层厚度；12 个掩码切出的视觉外壳里网格不够的地方也适度拉出来。</p>`),
+    [compare(A('pipe_outline_case.jpg'), A('pipe_outline_reg.jpg'), t(`Before: ${before}% outside`, `配准前：${before}% 在轮廓外`), t(`After: ${after}%`, `配准后：${after}%`), { dl: 'var(--red)', dr: 'var(--green)', start: .5 }),
+     el('p', 'cap', t('White: the image outline; red / green: the mesh outline (drag the line).', '白线：图像的轮廓；红 / 绿：网格的轮廓（拖动竖线对比）。'))],
+    [[t('First PatchLocks pass (coat height)', '第一遍 PatchLocks（毛层厚度）'), mins(sec('pass1'))], [t('Registration', '配准本身'), mins(sec('reg'))], [t('Mesh topology', '网格拓扑'), t('unchanged', '不变（顶点、面的顺序都保留）')]]);
+  // 3 flow + patches
+  const tabs = el('div', 'tabs'), stack = el('div', 'stack');
+  const views = [[t('Fur flow', '毛流场'), 'pipe_flow.webp'], [t('Surface patches', '表面小块'), 'pipe_patches.webp'], [t('Body parts', '身体部位'), 'pipe_parts.webp']];
+  views.forEach(([n, f], k) => {
+    const b = el('button', '', n); b.setAttribute('aria-pressed', k === 0);
+    const im = el('img'); im.src = A(f); im.alt = n; if (k === 0) im.classList.add('on');
+    b.onclick = () => { [...tabs.children].forEach((x, j) => x.setAttribute('aria-pressed', j === k)); [...stack.children].forEach((x, j) => x.classList.toggle('on', j === k)); };
+    tabs.append(b); stack.append(im);
+  });
+  step(2, false, TAG_PL(), t(`<p>A structure tensor measures the fur orientation in each of the 12 views. The flow over the body is solved in closed form, signed by an anatomical direction field and silhouette votes, and smoothed.</p>
+    <p>The body is split into ${P.n_patches || 1264} overlapping geodesic patches whose frames follow the flow; each knows its body part (body, face, ears, legs, paws, tail).</p>`,
+    `<p>在 12 个视角里用结构张量测出毛发方向，闭式求出整身毛流，再由解剖方向场和轮廓投票定出朝向并平滑。</p>
+    <p>身体被切成 ${P.n_patches || 1264} 个互相重叠的测地线小块，块的坐标系顺着毛流，每块记录自己属于哪个部位（身体、脸、耳朵、腿、爪子、尾巴）。</p>`),
+    [tabs, stack, el('p', 'cap', t('Fur flow: hue and short strokes give the direction. Surface patches: dots are patch centers.', '毛流场：颜色与短线表示毛的走向；表面小块：白点是块中心。'))],
+    [[t('Roots', '发根'), t(`${fmt(nStrands / 1e6, 1)}M, spread by area`, `${Math.round(nStrands / 1e4)} 万个，按面积均匀采样`)], [t('Patches', '小块'), `${P.n_patches || 1264}`]]);
+  // 4 diffusion
+  const grid = el('div', 'patches');
+  for (const q of (P.patches || [])) {
+    const part = t(q.part_en || q.part, q.part);
+    grid.append(el('div', 'patch', `<img src="${A('pipe_patch_' + q.k + '_photo.jpg')}" alt="${t('image crop', '图像裁片')}: ${part}"><em>${part}</em><span class="arrow">↓</span><img class="s" src="${A('pipe_patch_' + q.k + '_strands.webp')}" alt="${t('sampled strands', '采样的发丝')}: ${part}">`));
+  }
+  step(3, true, TAG_PL(), t(`<p>Every patch is sampled once by the geometry-conditioned diffusion prior (10 Heun steps, CFG 1.5), conditioned on image features of the views that see it best and on its skin geometry; the coat head predicts the length.</p>
+    <p>Every root blends the strands of the patches that cover it. The fit then bends the visible fur toward the 3D direction found from the views and rescales the length where the silhouette shows the coat: ${fmt(nStrands / 1e6, 1)}M strands in all.</p>`,
+    `<p>每个小块由几何条件的扩散先验采样一次（10 步 Heun，CFG 1.5），条件是看它最清楚的几个视角的图像特征和它下方的皮肤几何；毛层头预测长度。</p>
+    <p>每个发根融合覆盖它的各小块的发丝。随后拟合把可见的毛弯向多视角求出的 3D 方向，并在轮廓能看到毛层的地方修正长度：整身共 ${Math.round(nStrands / 1e4)} 万根发丝。</p>`),
+    [el('p', 'patchnote', t('Top: each patch in one of its views · bottom: the strands sampled for it (same view)', '上：每个小块在一个视角里的图像 · 下：为它采样的发丝（同一视角画出）')), grid],
+    [[t('Prior, blending and fit (14 steps)', '扩散 + 发丝融合 + 拟合（14 步）'), mins(sec('groom'))], [t('Points per strand', '每根发丝'), t('32', '32 个点')]]);
+  // 5 color
+  step(4, false, TAG_ADD(true), t(`<p>Every strand becomes 4 segments, each a thin Gaussian whose opacity falls to 0.2 at the tip; 400K flat Gaussians cover the skin. Colors are fitted to the 12 views: a color field on the body that varies with height in the coat, plus a residual per segment.</p>
+    <p>Geometry is fine-tuned within bounds: a shift along the normal, a length scale that may only lengthen, and small tangent offsets of the tips. The renderer is the one used for scoring.</p>`,
+    `<p>每根发丝取 4 段，每段是一个细长的 3D 高斯，发梢逐段变淡到 0.2 的不透明度；皮肤上再铺 40 万个扁平的高斯。用 12 个视角拟合颜色：身体上一个随毛层高度变化的颜色场，加每段自己的残差。</p>
+    <p>同时在边界内微调几何：毛层沿法向的位移、只许变长的长度比例、发梢沿皮肤的小偏移。评测用的也是这个渲染器。</p>`),
+    [compare(A('pipe_groom.webp'), A('pipe_fit.webp'), t('PatchLocks strands (uncolored)', 'PatchLocks 发丝（未上色）'), t('Colored and fine-tuned', '上色 · 微调后'), { start: .55 }),
+     el('p', 'cap', t('Same camera: left, the PatchLocks output (shaded by strand direction); right, after the color fit.', '同一个相机：左边是 PatchLocks 的输出（按发丝方向打光），右边是上色与微调之后。'))],
+    [[t('Color fit (one GPU)', '上色 · 微调（单卡）'), mins(sec('fit'))], [t('Two GPUs', '两张卡并行'), t('beagle 7.2 → 3.8 min', '比格犬实测 7.2 → 3.8 分钟')], [t('Gaussians', '高斯数'), t('4.8M (fur) + 0.4M (skin)', '480 万（毛）+ 40 万（皮肤）')]]);
+  // 6 eval
+  const tb = el('table', 'all'); tb.style.marginTop = '0';
+  tb.innerHTML = `<tr><th>${t('Animal', '动物')}</th><th>PSNR</th><th>SSIM</th><th>LPIPS</th></tr>` + SITE.animals.map(a => `<tr><td>${nameOf(a.id)}</td><td>${fmt(a.psnr, 2)}</td><td>${fmt(a.ssim, 3)}</td><td>${fmt(a.lpips, 3)}</td></tr>`).join('');
+  step(5, true, TAG_ADD(true), t(`<p>After the fit, the 24 held-out views are rendered and compared with the images: PSNR, SSIM, LPIPS and outline IoU. The next section compares them animal by animal.</p>`,
+    `<p>拟合结束后，在 24 个没参与拟合的视角上渲染，与图像比较 PSNR、SSIM、LPIPS 和轮廓 IoU。下一节可以逐只拖动对比。</p>`),
+    [tb, el('p', 'cap', t('Means over the held-out views.', '留出视角上的平均值。'))], null);
+  // 7 output
+  const v = el('video'); v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true; v.preload = 'none'; v.src = SITE.loop ? A('loop.mp4') : '';
+  v.style.cssText = 'width:100%;border-radius:12px;display:block;background:#000';
+  step(6, false, '', t(`<p>The output, <code>fit/export/groom_splat.npz</code>, holds every strand's points and colors and its root (face and barycentric coordinates) on the registered mesh.</p>
+    <p>Because these are explicit strands, they can move. In the live viewer, roots stay on the skin and every strand is a damped spring that wind and a hand can push; this is a display effect, not a hair simulator. <a href="#top">Back to the top ↑</a></p>`,
+    `<p>输出是 <code>fit/export/groom_splat.npz</code>：每根发丝的点和颜色，以及它的发根（长在配准后网格的哪个面、重心坐标）。</p>
+    <p>因为是一根根真正的发丝，可以让它动：实时查看器里发根固定在皮肤上，每根发丝是带阻尼的弹簧，风和手都能推动它；这是展示效果，不是毛发模拟器。<a href="#top">回到顶部 ↑</a></p>`),
+    [v, el('p', 'cap', t('Wind on the fox, recorded from the same renderer.', '狐狸的风吹片段，录自同一个渲染器。'))],
+    [[t('Rendering', '渲染'), t('1080p at about 10 fps on one GPU', '1080p 约 10 帧/秒（单卡）')], [t('Export', '导出'), mins(sec('export'))]]);
+  reveal($('steps'));
+}
+renders.push(rail, steps);
+
+/* ---------------- colored results ---------------- */
+let rAnimal = (SITE.animals.find(a => a.id === 'fox') || SITE.animals[0] || {}).id, rMode = 'held';
+function showResult() {
+  const a = SITE.animals.find(x => x.id === rAnimal); if (!a) return;
+  const box = $('rcmp'); box.innerHTML = '';
+  if (rMode === 'held') {
+    box.append(compare(A(a.id + '_photo.jpg'), A(a.id + '_render.jpg'), t('Image', '图像'), t('Render', '渲染'), { ar: 1.6, bg: '#fff' }));
+    $('rcap').textContent = t(`Held-out view ${a.held_view}, never used in the fit. Left: the image; right: our render.`, `留出视角 ${a.held_view}：这个视角从没参与拟合。左：图像；右：我们的渲染。`);
+  } else {
+    box.append(compare(A(a.id + '_groom.webp'), A(a.id + '_fit.webp'), t('PatchLocks strands', 'PatchLocks 发丝'), t('Colored and fine-tuned', '上色 · 微调'), { ar: 1.6 }));
+    $('rcap').textContent = t('Same camera: left, the PatchLocks output (uncolored, shaded by strand direction); right, after the color fit.', '同一个相机：左边是 PatchLocks 的输出（未上色，按发丝方向打光），右边是上色与微调之后。');
+  }
+  $('rside').innerHTML = `<h3>${nameOf(a.id)}</h3>
+    <div class="metric"><span>${t('PSNR (held-out)', 'PSNR（留出视角）')}</span><b>${fmt(a.psnr, 2)}<small>dB</small></b></div>
+    <div class="metric"><span>SSIM</span><b>${fmt(a.ssim, 3)}</b></div>
+    <div class="metric"><span>${t('LPIPS (lower is better)', 'LPIPS（越低越好）')}</span><b>${fmt(a.lpips, 3)}</b></div>
+    <div class="metric"><span>${t('Outline IoU', '轮廓 IoU')}</span><b>${fmt(a.iou, 3)}</b></div>
+    <div class="metric"><span>${t('Whole run', '全流程用时')}</span><b>${fmt(a.minutes, 0)}<small>${t('min', '分钟')}</small></b></div>
+    <div class="metric"><span>${t('of which color fit', '其中上色 · 微调')}</span><b>${fmt(a.fit_minutes, 1)}<small>${t('min', '分钟')}</small></b></div>
+    <p class="note">${t(`${fmt(a.strands / 1e6, 1)}M strands × 4 segments + ${fmt(a.skin / 1e6, 1)}M skin Gaussians · one RTX 5080 · code release`, `${Math.round(a.strands / 1e4)} 万根发丝 × 4 段 + ${Math.round(a.skin / 1e4)} 万个皮肤高斯 · 单张 RTX 5080 · 公开代码`)}</p>`;
+  for (const b of $('pick').children) b.setAttribute('aria-pressed', b.dataset.id === rAnimal);
+}
+function results() {
+  $('pick').innerHTML = '';
+  for (const a of SITE.animals) {
+    const b = el('button', '', `${nameOf(a.id)}<small>${fmt(a.psnr, 2)} dB</small>`); b.dataset.id = a.id;
+    b.onclick = () => { rAnimal = a.id; showResult(); };
+    $('pick').append(b);
+  }
+  showResult();
+  if (!SITE.animals.length) return;
+  const pmin = Math.min(...SITE.animals.map(a => a.psnr)) - 2, pmax = Math.max(...SITE.animals.map(a => a.psnr));
+  $('table').innerHTML = `<tr><th>${t('Animal', '动物')}</th><th>PSNR (dB)</th><th>SSIM</th><th>LPIPS</th><th>${t('Outline IoU', '轮廓 IoU')}</th><th>${t('Whole run', '全流程')}</th><th>${t('Color fit', '上色 · 微调')}</th></tr>` +
+    SITE.animals.map(a => `<tr><td>${nameOf(a.id)}</td><td><span class="barv" style="width:${(60 * (a.psnr - pmin) / (pmax - pmin)).toFixed(0)}px"></span>${fmt(a.psnr, 2)}</td>
+      <td>${fmt(a.ssim, 3)}</td><td>${fmt(a.lpips, 3)}</td><td>${fmt(a.iou, 3)}</td><td>${fmt(a.minutes, 0)} ${t('min', '分钟')}</td><td>${fmt(a.fit_minutes, 1)} ${t('min', '分钟')}</td></tr>`).join('');
+}
+for (const b of $('mode').querySelectorAll('button')) b.onclick = () => {
+  rMode = b.dataset.m; for (const o of $('mode').querySelectorAll('button')) o.setAttribute('aria-pressed', o === b); showResult();
+};
+renders.push(results);
+
+/* ---------------- video ---------------- */
+function video() {
+  const v = $('demo'), lang = isZh() ? 'zh' : 'en';
+  const has = SITE.video || {}, pick = has[lang] ? lang : (has.en ? 'en' : has.zh ? 'zh' : null);
+  if (!pick) { v.closest('.vid').innerHTML = `<p style="padding:40px;color:var(--mute)">${t('The video has not been rendered yet (showcase/video.py).', '视频还没有生成（showcase/video.py）。')}</p>`; return; }
+  const src = A(`demo_${pick}.mp4`);
+  if (!v.src.endsWith(src)) {
+    const at = v.currentTime || 0, playing = !v.paused;
+    v.src = src; v.poster = A(`poster_${pick}.jpg`);
+    if (at) v.addEventListener('loadedmetadata', () => { v.currentTime = at; if (playing) v.play().catch(() => {}); }, { once: true });
+  }
+  $('chapters').innerHTML = '';
+  for (const [s, zh, en] of SITE.chapters || []) {
+    const b = el('button', '', t(en || zh, zh)); b.onclick = () => { v.currentTime = s; v.play(); }; $('chapters').append(b);
+  }
+}
+renders.push(video);
+
+/* ---------------- language ---------------- */
+function setLang(lang, save) {
+  document.documentElement.lang = lang;
+  for (const b of document.querySelectorAll('.lang button')) b.setAttribute('aria-pressed', b.dataset.lang === lang);
+  if (save) try { localStorage.setItem('patchlocks-lang', lang); } catch (e) {}
+  for (const f of renders) f();
+  dispatchEvent(new Event('langchange'));
+}
+for (const b of document.querySelectorAll('.lang button')) b.onclick = () => setLang(b.dataset.lang, true);
+(function () {
+  const q = new URLSearchParams(location.search).get('lang');
+  let saved = null; try { saved = localStorage.getItem('patchlocks-lang'); } catch (e) {}
+  const want = q ? (q.startsWith('zh') ? 'zh-CN' : 'en') : (saved || 'en');
+  setLang(want, false);
+})();
+reveal(document);
+const navs = [...document.querySelectorAll('.bar nav a')];
+const spy = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) navs.forEach(a => a.classList.toggle('on', a.hash === '#' + e.target.id)); }, { rootMargin: '-45% 0px -50% 0px' });
+['abstract', 'method', 'results', 'code', 'colored', 'video', 'bibtex'].forEach(id => spy.observe($(id)));
+
+/* ---------------- live viewer (talks to splat/fusion/showcase.py; a recorded loop when there is no server) ---------------- */
+(function viewer() {
+  const hero = $('top'), stage = $('stage'), cv = $('view'), ctx = cv.getContext('2d'), brush = $('brush'), stat = $('stat'), wait = $('wait');
+  const BGNAME = 'night';
+  let W = 1280, H = 720, list = [], animal = null, fit = null, look = 'color';
+  const cam = { yaw: 0, pitch: null, dist: 1.15, target: null };
+  let pitch0 = 0.2, dist0 = 1.15, body = null, yaw0 = 0;
+  let focusAt = null, glide = null, samples = [], mode = null, hit = false, brushPx = 0, inside = false, engaged = false;
+  let px = 0, py = 0, cx = 0, cy = 0, ws = null, waiting = false, wantReset = false, frames = 0, lastMs = 0, lastStat = performance.now(), frameOk = false;
+  let visible = true;
+
+  function offline() {
+    hero.classList.add('static');
+    const v = $('loop');
+    if (SITE.loop) { v.src = A('loop.mp4'); v.play().catch(() => {}); }
+  }
+  if (location.protocol === 'file:') { offline(); return; }
+
+  const params = () => ({ radius: +$('radius').value, wind: +$('wind').value, freq: 2, memory: .35, sheen: .35, hover: false });
+  $('reset').onclick = () => { wantReset = true; };
+  $('home').onclick = home;
+  for (const b of $('looks').children) b.onclick = () => { look = b.dataset.look; for (const o of $('looks').children) o.setAttribute('aria-pressed', o === b); };
+  function home() { cam.yaw = yaw0; cam.pitch = pitch0; cam.dist = dist0; cam.target = body; glide = null; }
+  function choose(id) {
+    const a = list.find(x => x.id === id); if (!a || id === animal) return;
+    animal = id; fit = a.fits[0].id;
+    for (const b of $('animals').children) b.setAttribute('aria-pressed', b.dataset.id === id);
+    cam.yaw = 0; cam.pitch = null; cam.dist = dist0; cam.target = null; body = null; glide = null; samples = []; hit = false; show();
+  }
+  function resize() {
+    const r = stage.getBoundingClientRect(), aspect = r.width / Math.max(r.height, 1), own = r.width * (devicePixelRatio || 1);
+    W = Math.min(own, 2560); H = W / aspect;
+    if (H > 1600) { H = 1600; W = H * aspect; }
+    W = Math.max(320, Math.round(W / 2) * 2); H = Math.max(180, Math.round(H / 2) * 2);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; ctx.fillStyle = '#0b0d10'; ctx.fillRect(0, 0, W, H); }
+  }
+  addEventListener('resize', resize); resize();
+  new IntersectionObserver(es => { visible = es[0].isIntersecting; if (visible && !waiting) requestAnimationFrame(request); }, { threshold: .05 }).observe(stage);
+
+  const toCanvas = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+  const petting = () => mode === 'pet' || mode === 'pending';
+  function push(e) {
+    const many = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    for (const c of (many.length ? many : [e])) { const [x, y] = toCanvas(c); samples.push([x, y, petting() ? 1 : 0]); }
+    [px, py] = toCanvas(e); const r = stage.getBoundingClientRect(); cx = e.clientX - r.left; cy = e.clientY - r.top;
+    if (samples.length > 64) samples = samples.slice(-64);
+  }
+  function show() {
+    cv.classList.toggle('pet', hit && mode !== 'orbit'); cv.classList.toggle('orbit', mode === 'orbit');
+    const on = inside && hit && mode !== 'orbit' && brushPx > 0;
+    brush.style.display = on ? 'block' : 'none';
+    if (on) {
+      const rr = brushPx * cv.getBoundingClientRect().width / W;
+      brush.style.width = brush.style.height = (2 * rr) + 'px';
+      brush.style.transform = `translate(${cx - rr}px, ${cy - rr}px)`;
+      brush.classList.toggle('down', petting());
+    }
+  }
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('pointerdown', e => {
+    cv.setPointerCapture(e.pointerId); inside = true; engaged = true;
+    if (e.button === 2 || e.shiftKey) mode = 'orbit';
+    else if (e.pointerType === 'mouse') mode = hit ? 'pet' : 'orbit';
+    else mode = 'pending';
+    push(e); show();
+  });
+  cv.addEventListener('pointermove', e => {
+    inside = true;
+    if (mode === 'orbit' && cam.pitch !== null) { cam.yaw -= e.movementX * .006; cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + e.movementY * .006)); }
+    push(e); show();
+  });
+  const release = e => { mode = null; push(e); show(); };
+  cv.addEventListener('pointerup', release); cv.addEventListener('pointercancel', release);
+  cv.addEventListener('pointerleave', () => { if (!mode) { inside = false; engaged = false; show(); } });
+  cv.addEventListener('wheel', e => {          // the page scrolls past the viewer, unless it was clicked (or Ctrl is held)
+    if (!engaged && !e.ctrlKey) return;
+    e.preventDefault(); cam.dist = Math.max(.04, Math.min(3, cam.dist * Math.exp(e.deltaY * .0012)));
+  }, { passive: false });
+  cv.addEventListener('dblclick', e => { focusAt = toCanvas(e); });
+  addEventListener('keydown', e => {
+    if (e.target instanceof HTMLInputElement || !visible) return;
+    if (e.key === 'r' || e.key === 'R') wantReset = true;
+    if (e.key === 'h' || e.key === 'H') home();
+  });
+
+  function request() {
+    if (!ws || ws.readyState !== 1 || waiting || !animal || !visible) return;
+    if (!samples.length && inside) samples.push([px, py, petting() ? 1 : 0]);
+    waiting = true;
+    if (glide) {
+      const u = Math.min(1, (performance.now() - glide.t0) / 350), k = u * u * (3 - 2 * u);
+      cam.target = glide.from.map((v, i) => v + k * (glide.to[i] - v)); if (u >= 1) glide = null;
+    }
+    const offset = innerWidth > 980 ? [0.2, 0.0] : [0, 0];
+    ws.send(JSON.stringify({ animal, fit, look, bg: BGNAME, w: W, h: H, offset, cam: cam.pitch === null ? null : [cam.yaw, cam.pitch, cam.dist],
+      target: cam.target, focus: focusAt, ptr: samples, held: petting(), p: params(), reset: wantReset }));
+    samples = []; wantReset = false; focusAt = null;
+  }
+  const next = () => { waiting = false; requestAnimationFrame(request); };
+  function connect() {
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws.binaryType = 'blob';
+    ws.onopen = () => { waiting = false; request(); };
+    ws.onclose = () => { stat.textContent = t('Connection to the renderer lost, reconnecting…', '与渲染服务的连接断开，正在重连…'); wait.style.display = 'none'; ws = null; setTimeout(connect, 1000); };
+    ws.onmessage = async ev => {
+      if (typeof ev.data === 'string') {
+        const m = JSON.parse(ev.data);
+        if (m.loading) { wait.firstElementChild.textContent = t(`Loading the ${nameOf(animal).toLowerCase()}'s coat (a few seconds)…`, `正在载入${nameOf(animal)}的毛（几秒）…`); wait.style.display = 'flex'; return; }
+        wait.style.display = 'none';
+        if (m.error) { console.warn(m.error); stat.textContent = t('Error: ', '出错：') + m.error; }
+        const mine = m.animal === animal && m.fit === fit; frameOk = mine;
+        if (mine) {
+          hit = !!m.hit; brushPx = m.brush || 0;
+          if (mode === 'pending') mode = hit ? 'pet' : 'orbit';
+          if (m.ms) lastMs = m.ms;
+          if (m.info) { pitch0 = m.info.pitch1 ?? m.info.pitch0; dist0 = m.info.dist0 * (innerWidth > 980 ? 1.1 : 1); body = m.info.body || null; yaw0 = m.info.yaw0 ?? 0; }
+          if (cam.pitch === null && m.info) { cam.yaw = yaw0; cam.pitch = pitch0; cam.dist = dist0; cam.target = body; }
+          if (m.focus) glide = { from: cam.target || m.centre, to: m.focus, t0: performance.now() };
+          show();
+        }
+        if (!m.frame) { if (m.error) setTimeout(next, 1500); else next(); }
+        return;
+      }
+      try {
+        const bmp = await createImageBitmap(ev.data);
+        if (frameOk && bmp.width === cv.width && bmp.height === cv.height) ctx.drawImage(bmp, 0, 0);
+        bmp.close(); frames++;
+      } finally { next(); }
+    };
+  }
+  const label = () => { for (const b of $('animals').children) b.textContent = nameOf(b.dataset.id); };
+  addEventListener('langchange', label);
+  stat.textContent = t('Connecting to the local renderer…', '连接本机渲染服务…');
+  fetch('/api/list').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
+    list = d.animals; if (!list.length) throw new Error('no fits');
+    for (const a of list) {
+      const b = el('button', '', nameOf(a.id)); b.dataset.id = a.id; b.setAttribute('aria-pressed', 'false'); b.onclick = () => choose(a.id);
+      $('animals').append(b);
+    }
+    const want = new URLSearchParams(location.search).get('animal');
+    choose(list.some(a => a.id === want) ? want : (list.find(a => a.id === 'fox') || list[0]).id);
+    connect();
+  }).catch(offline);
+  setInterval(() => {
+    const now = performance.now(), fps = frames * 1000 / (now - lastStat); frames = 0; lastStat = now;
+    if (ws && ws.readyState === 1 && wait.style.display !== 'flex')
+      stat.textContent = !visible ? '' : fps < .5 ? t(`idle · ${W}×${H}`, `静止 · ${W}×${H}`) : t(`${fps.toFixed(0)} fps · ${lastMs.toFixed(0)} ms per frame · ${W}×${H}`, `${fps.toFixed(0)} 帧/秒 · 单帧 ${lastMs.toFixed(0)} 毫秒 · ${W}×${H}`);
+  }, 1000);
+})();
+</script>
+</body>
+</html>

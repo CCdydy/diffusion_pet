@@ -1,7 +1,7 @@
 """Showcase page for the grooms we output: one large view of the body mesh with its fitted fur, which can be
 turned, zoomed into and stroked with the mouse (on our own result).
 
-    python splat/fusion/showcase.py --show "cat:Cat:r1t:R1 + 3DGS:runs/cat/fit" [--show ...] [--port 8769]
+    python splat/fusion/showcase.py --show "cat:Cat:r1t:R1 + 3DGS:runs/cat/fit" [--show ...] [--port 8769] [--site <page dir>]
     (--show ANIMAL_ID:ANIMAL_LABEL:FIT_ID:FIT_LABEL:FIT_DIR, repeatable; several fits of one animal share its ID)
 
 What is drawn is the fit itself (the folder fit.py wrote: the PatchLocks strands with the colours and the
@@ -43,7 +43,8 @@ ANIMALS = []             # (id, label), filled from --show in main()
 FITS = {}                # animal id -> [(fit id, fit label, fit folder)]
 HERO = {}                # animal id -> name of the fit view whose direction the page opens on (--hero; default: the first view of the orbit)
 LOOKS = ("color", "grey", "body")
-BG = {"white": (1.0, 1.0, 1.0), "grey": (0.5, 0.5, 0.5), "black": (0.0, 0.0, 0.0)}
+BG = {"white": (1.0, 1.0, 1.0), "grey": (0.5, 0.5, 0.5), "black": (0.0, 0.0, 0.0),
+      "night": (11 / 255, 13 / 255, 16 / 255)}                       # the page colour of showcase/site
 DEFAULTS = dict(radius=0.06, freq=2.0, memory=0.35, sheen=0.35, wind=0.0)
 LIMITS = dict(radius=(0.015, 0.2), freq=(0.3, 8.0), memory=(0.0, 0.9), sheen=(0.0, 1.0), wind=(0.0, 1.0))
 HOME_DIST = 1.15         # the page opens a little further away than the photos were taken, so the whole animal clears the panels
@@ -164,10 +165,14 @@ class Coat:
         self.wind_side = self.e1
         self.gust_k = 6.283 / (0.3 * self.size)
 
-        # appearance: the fit's colours (hidden parts settled, see settled_colours); or one random grey per strand, to tell strands apart
+        # appearance: the fit's colours (hidden parts settled, see settled_colours); or uncoloured, shaded as hair (hair_rgb)
         grey = 0.42 + 0.36 * torch.rand(S, generator=torch.Generator().manual_seed(0))
         self.rgb = dict(color=settled_colours(m, cams) if settle else m.colors().detach(),
                         grey=torch.cat([grey.repeat_interleave(L), torch.full((m.n_skin,), 0.6)])[:, None].expand(-1, 3).contiguous().to(device))
+        tone = 1.0 + 0.12 * (2 * torch.rand(S, generator=torch.Generator().manual_seed(1)) - 1)
+        lv = torch.arange(L, dtype=torch.float32).repeat(S)
+        self.hair_k = (tone.repeat_interleave(L) * (0.42 + 0.58 * ((lv + 0.5) / L) ** 0.8)).to(device)   # strand tone x roots darker than tips
+        self.hair_ao = (0.42 + 0.58 * ((lv + 0.5) / L) ** 0.8).to(device)
         self.rho = m.density().detach()
 
         z3 = lambda: torch.zeros(S, 3, device=device)                       # noqa: E731
@@ -176,16 +181,64 @@ class Coat:
         self.time, self.last_time, self.used = 0.0, None, time.time()     # the hand's last contact is kept per page (socket), see frame()
 
     def info(self):
-        m = self.m
+        m, ps = self.m, self.poses()
         return dict(animal=self.animal, strands=m.n_strands, levels=m.levels, skin=m.n_skin, verts=len(m.V), faces=len(m.F),
-                    pitch0=self.pitch0, dist0=HOME_DIST, folder=os.path.basename(self.fit_dir))
+                    pitch0=self.pitch0, dist0=HOME_DIST, folder=os.path.basename(self.fit_dir),
+                    body=ps["centre"], yaw0=ps["side"] + 0.5 * ps["turn"], pitch1=ps["pitch"])
+
+    @torch.no_grad()
+    def face_point(self):
+        """Centre of the mesh faces labelled 'face' (labels.npz of the fit), or None."""
+        lab = self.args.get("labels")
+        m = self.m
+        if lab and os.path.exists(lab):
+            names = np.load(lab, allow_pickle=True)["face_label"]
+            if len(names) == len(m.F):
+                sel = torch.from_numpy(np.array([str(x) == "face" for x in names])).to(self.device)
+                if bool(sel.any()):
+                    return m.V[m.F[sel].reshape(-1)].mean(0)
+        return None
+
+    @torch.no_grad()
+    def poses(self):
+        """Orbit yaws of good views: 'side' shows the animal broadside with its head on the left of the picture; 'turn'
+        (signed, radians) turns from there towards the face (a three-quarter view). Also the centre of the body's box
+        and a pitch a little above the photos'. Computed once."""
+        if getattr(self, "_poses", None):
+            return self._poses
+        V = self.m.V
+        centre = 0.5 * (V.max(0).values + V.min(0).values)
+        Vs, head, pitch = V[::5], self.face_point(), self.pitch0 + 0.08
+
+        def cam_at(yaw):
+            return self.camera((float(yaw), pitch, 1.0), centre.tolist(), 640, 360)[0]
+
+        def px(cam, p):
+            q = cam.R @ p + cam.t
+            return float(cam.fx * q[0] / q[2] + cam.cx)
+
+        spread = []
+        for yaw in np.linspace(-math.pi, math.pi, 96, endpoint=False):
+            pc = Vs @ cam_at(yaw).R.T + cam_at(yaw).t
+            x = pc[:, 0] / pc[:, 2]
+            spread.append((float(x.max() - x.min()), float(yaw)))
+        side = max(spread)[1]
+        turn = 0.6
+        if head is not None:
+            if px(cam_at(side), head) > px(cam_at(side), centre):
+                side += math.pi                                             # the other side: head on the left
+            near = [float((c.R @ head + c.t)[2]) for c in (cam_at(side + 0.6), cam_at(side - 0.6))]
+            turn = 0.6 if near[0] < near[1] else -0.6
+        side = (side + math.pi) % (2 * math.pi) - math.pi
+        self._poses = dict(side=side, turn=turn, centre=centre.tolist(), pitch=pitch)
+        return self._poses
 
     def reset(self):
         for t in (self.phi, self.omega, self.set, self.press, self.contact):
             t.zero_()
 
     # ------------------------------------------------------------------ camera and pointer
-    def camera(self, cam, target, W, H):
+    def camera(self, cam, target, W, H, offset=None):
         """Camera on a sphere about the target (default: where the photos look); distance 1 is the photos' distance.
         Returns the camera, the scale of this view against the fit views (for the antialiasing filter) and the depth of
         the orbit centre (what the view is about: sizes on screen are judged there)."""
@@ -205,7 +258,8 @@ class Coat:
         R = torch.stack([right, torch.linalg.cross(fwd, right), fwd])
         fit = min(W / self.ref_W, H / self.ref_H)                           # the photos' frame fits into the picture
         f = self.ref_fx * fit
-        return Camera(R=R, t=-R @ pos, fx=f, fy=f, cx=W / 2, cy=H / 2, W=W, H=H), fit / dist, dist * self.ref_dist
+        ox, oy = (0.0, 0.0) if offset is None else offset                   # the page may put the orbit centre off the picture's centre
+        return Camera(R=R, t=-R @ pos, fx=f, fy=f, cx=W * (0.5 + ox), cy=H * (0.5 + oy), W=W, H=H), fit / dist, dist * self.ref_dist
 
     @torch.no_grad()
     def pick(self, cam, xy, depth):
@@ -303,7 +357,7 @@ class Coat:
     @torch.no_grad()
     def render(self, cam, scale, look="color", sheen=0.0, bg=(1.0, 1.0, 1.0), moved=True):
         """(H, W, 3) picture. The antialiasing filter is the fit views' filter brought to this view's pixel size, so
-        zooming in shows strands, not enlarged pixels. look: the fit's colours | one grey per strand | the body without its fur."""
+        zooming in shows strands, not enlarged pixels. look: the fit's colours | uncoloured, shaded as hair | the body without its fur."""
         m, nf = self.m, self.m.n_fur
         a, b = self.endpoints() if moved else (m.a, m.b)
         blur = m.blur / (scale * scale)
@@ -314,6 +368,8 @@ class Coat:
             lit = 0.25 + 0.75 * (-(m.skin_n * rec["view"]).sum(-1)).clamp(0, 1)
             return render(None, None, None, None, None, None, lit[:, None] * torch.tensor(CLAY, device=self.device), cam, bg=bg, rec=rec)[0]
         rec = screen_records(a, b, m.R, m.s, blur, self.rho, cam)
+        if look == "grey":
+            return render(None, None, None, None, None, None, self.hair_rgb(a, b, cam, rec), cam, bg=bg, rec=rec)[0]
         rgb = self.rgb[look]
         if sheen > 0 and moved:
             # fibres seen end-on look darker than fibres seen from the side (the nap of velvet); only the change
@@ -322,6 +378,20 @@ class Coat:
             side = torch.linalg.cross(F.normalize(b[:nf] - a[:nf], dim=-1, eps=1e-12), v).norm(dim=-1) - torch.linalg.cross(self.dir0, v).norm(dim=-1)
             rgb = torch.cat([rgb[:nf] * (1.0 + sheen * side)[:, None].clamp_min(0), rgb[nf:]])
         return render(None, None, None, None, None, None, rgb, cam, bg=bg, rec=rec)[0]
+
+    @torch.no_grad()
+    def hair_rgb(self, a, b, cam, rec, base=(0.80, 0.77, 0.72), skin=(0.42, 0.40, 0.37), light=(-0.55, -0.75, -0.35), shine=0.35, power=60.0):
+        """Uncoloured fur shaded as hair (Kajiya-Kay: diffuse and highlight from the fibre direction), roots darker than
+        tips, a little tone per strand; the light sits over the viewer's left shoulder and turns with the view."""
+        nf = self.m.n_fur
+        t = F.normalize(b[:nf] - a[:nf], dim=-1, eps=1e-12)
+        lw = F.normalize(torch.tensor(light, device=a.device) @ cam.R, dim=0)
+        h = F.normalize(lw[None] - rec["view"][:nf], dim=-1)
+        tl, th = t @ lw, (t * h).sum(-1)
+        diff = torch.sqrt((1 - tl * tl).clamp_min(0))
+        spec = (1 - th * th).clamp_min(0) ** (0.5 * power)
+        col = torch.tensor(base, device=a.device)[None] * (self.hair_k * (0.30 + 0.70 * diff))[:, None] + (shine * spec * self.hair_ao)[:, None]
+        return torch.cat([col.clamp(0, 1), torch.tensor(skin, device=a.device).expand(self.m.n_skin, 3)])
 
     # ------------------------------------------------------------------ one request of the page
     def frame(self, msg, hand):
@@ -340,7 +410,9 @@ class Coat:
         if msg.get("reset"):
             self.reset()
             hand["contact"] = None
-        cam, scale, depth = self.camera(msg.get("cam") or (0.0, self.pitch0, HOME_DIST), msg.get("target"), W, H)
+        off = msg.get("offset")
+        off = [max(-0.3, min(0.3, float(v))) for v in off] if isinstance(off, list) and len(off) == 2 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in off) else None
+        cam, scale, depth = self.camera(msg.get("cam") or (0.0, self.pitch0, HOME_DIST), msg.get("target"), W, H, off)
         samples = [s for s in (msg.get("ptr") or [])[-64:] if isinstance(s, list) and len(s) == 3 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in s)]
         if len(samples) > 6:
             step = len(samples) / 6.0
@@ -474,6 +546,12 @@ class Coats:
 
 
 async def index(request):
+    site = request.app.get("site")
+    page = os.path.join(site, "index.html") if site else os.path.join(HERE, "showcase.html")
+    return web.FileResponse(page, headers={"Cache-Control": "no-store"})
+
+
+async def classic(request):
     return web.FileResponse(os.path.join(HERE, "showcase.html"), headers={"Cache-Control": "no-store"})
 
 
@@ -544,6 +622,8 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8769)
     ap.add_argument("--warm", default=None, help="animal loaded before the first page connects (default: the first --show)")
+    ap.add_argument("--site", default=None, help="folder of the showcase page (showcase/site_assets.py output): served at /, "
+                    "its assets/ at /assets/; the plain viewer stays at /classic")
     args = ap.parse_args()
     for spec in args.show:
         aid, alabel, fid, flabel, d = spec.split(":", 4)
@@ -564,7 +644,11 @@ def main():
     del coat, cam                                                           # only coats.loaded keeps it (it may be dropped later)
     app = web.Application()
     app["coats"] = coats
-    app.add_routes([web.get("/", index), web.get("/api/list", api_list), web.get("/ws", socket), web.get("/{tail:.+}", fallback)])
+    routes = [web.get("/", index), web.get("/classic", classic), web.get("/api/list", api_list), web.get("/ws", socket)]
+    if args.site:
+        app["site"] = os.path.abspath(args.site)
+        routes.append(web.static("/assets/", os.path.join(app["site"], "assets")))
+    app.add_routes(routes + [web.get("/{tail:.+}", fallback)])
     print("open http://%s:%d/" % (args.host, args.port), flush=True)
     web.run_app(app, host=args.host, port=args.port, print=None)
 
