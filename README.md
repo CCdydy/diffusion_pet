@@ -4,7 +4,7 @@
 
 Ziyue Zeng¹, Weijing Xie¹, Yiyan Wang², Hiroshi Watanabe¹ · ¹Waseda University, ²The University of Tokyo
 
-[Project page](https://ccdydy.github.io/diffusion_pet/) · arXiv (coming soon) · [Prior weights](https://huggingface.co/zengzzy/diffusion_pet) · [Video](https://ccdydy.github.io/diffusion_pet/#video)
+[Paper (arXiv)](https://arxiv.org/abs/2612.10527) · [Project page](https://ccdydy.github.io/diffusion_pet/) · [Prior weights](https://huggingface.co/zengzzy/diffusion_pet) · [Video](https://ccdydy.github.io/diffusion_pet/#video)
 
 <p align="center">
   <img src="docs/teaser.jpg" width="520" alt="The NeuralFur beagle reconstructed by PatchLocks, and the method: input views and mesh, surface patches, per-patch strands from the prior, the merged coat">
@@ -134,10 +134,10 @@ The code in this repository has no licence decided yet.
 ## Citation
 
 ```bibtex
-@misc{zeng2026patchlocks,
-  title        = {PatchLocks: Strand-Based Animal Fur Reconstruction with a Geometry-Conditioned Patch Diffusion Prior},
-  author       = {Zeng, Ziyue and Xie, Weijing and Wang, Yiyan and Watanabe, Hiroshi},
-  year         = {2026},
-  howpublished = {\url{https://github.com/CCdydy/diffusion_pet}}
+@article{zeng2026patchlocks,
+  title   = {PatchLocks: Strand-Based Animal Fur Reconstruction with a Geometry-Conditioned Patch Diffusion Prior},
+  author  = {Zeng, Ziyue and Xie, Weijing and Wang, Yiyan and Watanabe, Hiroshi},
+  journal = {arXiv preprint arXiv:2612.10527},
+  year    = {2026}
 }
 ```
